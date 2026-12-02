@@ -111,7 +111,7 @@ final class AppDelegateLogicTests: XCTestCase {
     }
 
     func testDiagnosticsSanitize_redactsAPIKeysTranscriptPreviewsAndPaths() {
-        let input = "token=gsk_secretkey text=hello world /Users/emmanuelchucks/tmp/file.wav"
+        let input = "token=gsk_secretkey text=hello world /Users/test/tmp/file.wav"
 
         let sanitized = DiagnosticsStore.sanitize(input)
 
@@ -145,13 +145,13 @@ final class AppDelegateLogicTests: XCTestCase {
         XCTAssertEqual(
             AppDelegate.installLocationCategory(
                 for: URL(
-                    fileURLWithPath: "/Users/emmanuelchucks/Library/Developer/Xcode/DerivedData/GroqDictate/Build/Products/Debug/GroqDictate.app"
+                    fileURLWithPath: "/Users/test/Library/Developer/Xcode/DerivedData/GroqDictate/Build/Products/Debug/GroqDictate.app"
                 )
             ),
             "derived_data"
         )
         XCTAssertEqual(
-            AppDelegate.installLocationCategory(for: URL(fileURLWithPath: "/Users/emmanuelchucks/Desktop/GroqDictate.app")),
+            AppDelegate.installLocationCategory(for: URL(fileURLWithPath: "/Users/test/Desktop/GroqDictate.app")),
             "other"
         )
     }
@@ -165,7 +165,7 @@ final class AppDelegateLogicTests: XCTestCase {
         XCTAssertFalse(
             AppDelegate.isEligibleForLaunchAtLoginRegistration(
                 bundleURL: URL(
-                    fileURLWithPath: "/Users/emmanuelchucks/Library/Developer/Xcode/DerivedData/GroqDictate/Build/Products/Debug/GroqDictate.app"
+                    fileURLWithPath: "/Users/test/Library/Developer/Xcode/DerivedData/GroqDictate/Build/Products/Debug/GroqDictate.app"
                 )
             )
         )
@@ -175,7 +175,7 @@ final class AppDelegateLogicTests: XCTestCase {
         XCTAssertTrue(
             AppDelegate.shouldRepairLaunchAtLoginRegistration(
                 bundleURL: URL(
-                    fileURLWithPath: "/Users/emmanuelchucks/Library/Developer/Xcode/DerivedData/GroqDictate/Build/Products/Debug/GroqDictate.app"
+                    fileURLWithPath: "/Users/test/Library/Developer/Xcode/DerivedData/GroqDictate/Build/Products/Debug/GroqDictate.app"
                 ),
                 isLaunchAtLoginRegistered: true
             )
