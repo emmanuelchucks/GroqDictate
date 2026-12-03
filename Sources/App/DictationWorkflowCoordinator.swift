@@ -50,7 +50,7 @@ final class DictationWorkflowCoordinator {
         let dismissPanel: () -> Void
         let orderFrontPanel: () -> Void
         let showError: (String, WaveformView.ErrorAction) -> Void
-        let showNotice: (String) -> Void
+        let showNotice: (String, WaveformView.NoticeTone) -> Void
         let showProcessing: () -> Void
         let showStartingMic: (AudioRecorder) -> Void
         let showRecording: (AudioRecorder) -> Void
@@ -75,6 +75,7 @@ final class DictationWorkflowCoordinator {
 
     private(set) var state: DictationState = .idle
     private(set) var dictationTargetApp: NSRunningApplication?
+    var onStateChanged: ((DictationState) -> Void)?
 
     private var hasRequestedPostEventAccess = false
     private var shownPermissionGuidanceActions = Set<PermissionService.GuidanceAction>()
@@ -481,7 +482,7 @@ final class DictationWorkflowCoordinator {
         case .clipboardWriteFailed:
             completeWorkflowIfNeeded(outcome: "clipboard_write_failed", reason: "clipboard write failed")
             AppLog.error("failed to write transcription to clipboard", category: .app)
-            showTransientPanelNotice(AppStrings.Panel.clipboardWriteFailed)
+            showTransientPanelNotice(AppStrings.Panel.clipboardWriteFailed, tone: .warning)
         case .autoPaste:
             ui.dismissPanel()
             transition(to: .pendingPaste, reason: "awaiting final paste execution")
@@ -520,6 +521,7 @@ final class DictationWorkflowCoordinator {
 
     private func showTransientPanelNotice(
         _ message: String,
+        tone: WaveformView.NoticeTone = .success,
         duration: TimeInterval = AppConstants.Timing.noticeDuration,
         reactivateTargetOnDismiss: Bool = false,
         workflowOutcome: String? = nil
@@ -534,7 +536,7 @@ final class DictationWorkflowCoordinator {
             category: .ui,
             metadata: workflowMetadata(includeTargetApp: true)
         )
-        ui.showNotice(message)
+        ui.showNotice(message, tone)
 
         dispatchAfter(duration) { [weak self] in
             guard let self, self.panelNoticeToken == token else { return }
@@ -559,6 +561,7 @@ final class DictationWorkflowCoordinator {
     private func transition(to newState: DictationState, reason: String) {
         let oldState = state
         state = newState
+        onStateChanged?(newState)
         AppLog.audit(
             "state \(describe(oldState)) -> \(describe(newState)) reason=\(reason)",
             category: .app,
@@ -618,7 +621,7 @@ final class DictationWorkflowCoordinator {
             AppLog.event("post-event access unavailable; keeping transcription in clipboard", category: .app)
             handlePostEventPermissionDenied()
         case .clipboardWriteFailed:
-            showTransientPanelNotice(AppStrings.Panel.clipboardWriteFailed)
+            showTransientPanelNotice(AppStrings.Panel.clipboardWriteFailed, tone: .warning)
         }
     }
 
@@ -655,6 +658,8 @@ final class DictationWorkflowCoordinator {
         let handling = Self.postEventDeniedHandling(openedSystemSettings: false)
         showTransientPanelNotice(
             handling.noticeMessage,
+            tone: .success,
+            duration: AppConstants.Timing.autoPasteBlockedNoticeDuration,
             reactivateTargetOnDismiss: handling.shouldReactivateTargetOnDismiss,
             workflowOutcome: "post_event_denied_clipboard_only"
         )

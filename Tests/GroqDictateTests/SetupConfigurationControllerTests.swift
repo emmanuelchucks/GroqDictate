@@ -155,6 +155,43 @@ final class SetupConfigurationControllerTests: XCTestCase {
         }
     }
 
+    func testSave_skipsRemoteValidationWhenOnlyLocalPreferencesChange() {
+        var remoteValidationCalls = 0
+        var savedSpellingFixes: String?
+        var savedGain: Float?
+
+        let controller = SetupConfigurationController(
+            loadAPIKey: { "gsk_existing" },
+            loadSelectedModelID: { "whisper-large-v3" },
+            loadSelectedMicrophoneID: { nil },
+            loadInputGain: { 1.0 },
+            loadInputDevices: { [] },
+            saveAPIKey: { _ in XCTFail("Should not rewrite unchanged key") },
+            savePreferences: { _, _, gain in savedGain = gain },
+            loadSpellingFixes: { "" },
+            saveSpellingFixes: { savedSpellingFixes = $0 },
+            validateRemotely: { _, _, completion in
+                remoteValidationCalls += 1
+                completion(.invalidKey)
+            }
+        )
+
+        assertSave(
+            controller,
+            request: .init(
+                apiKey: "gsk_existing",
+                selectedModelID: "whisper-large-v3",
+                selectedMicrophoneID: nil,
+                inputGain: 2.5,
+                spellingFixes: "Groq: grog"
+            ),
+            equals: .success(())
+        )
+        XCTAssertEqual(remoteValidationCalls, 0)
+        XCTAssertEqual(savedGain, 2.5)
+        XCTAssertEqual(savedSpellingFixes, "Groq: grog")
+    }
+
     private func assertSave(
         _ controller: SetupConfigurationController,
         request: SetupSaveRequest,

@@ -60,12 +60,13 @@ make generate
 make test
 make validate
 make dev
+make install
 make ios-build
 ```
 
 `project.yml` is the source of truth for the Xcode project. Regenerate `GroqDictate.xcodeproj` with `make generate` after changing targets or build settings.
 
-Prefer the Makefile targets over ad hoc `xcodebuild` commands. `make test` runs signed local Debug tests; `make validate` is the unsigned automation validation path.
+Prefer the Makefile targets over ad hoc `xcodebuild` commands. `make install` builds a signed local Release app (verifying `TeamIdentifier=G729H95F8U` so macOS TCC permissions stay valid), installs it to `/Applications/GroqDictate.app`, and relaunches it. `make test` runs signed local Debug tests; `make validate` is the unsigned automation validation path.
 
 Fresh local run with reset:
 

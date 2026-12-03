@@ -5,7 +5,13 @@ struct LaunchAtLoginMenuPresentation: Equatable {
     let isOn: Bool
 }
 
-final class AppShellCoordinator: NSObject, NSMenuItemValidation {
+final class AppShellCoordinator: NSObject, NSMenuDelegate, NSMenuItemValidation {
+    enum AttentionBanner: Equatable {
+        case none
+        case setupAPIKey
+        case permissionsNeeded
+    }
+
     private let activateApp: () -> Void
     private let currentExternalApp: () -> NSRunningApplication?
     private let reactivateApp: (NSRunningApplication?) -> Void
@@ -17,9 +23,12 @@ final class AppShellCoordinator: NSObject, NSMenuItemValidation {
     private let isLaunchAtLoginEnabled: () -> Bool
     private let setLaunchAtLoginEnabled: (Bool) throws -> Void
     private let originalTranscript: () -> String?
+    private let toggleDictation: () -> Void
+    private let currentDictationState: () -> DictationWorkflowCoordinator.DictationState
+    private let currentAttentionBanner: () -> AttentionBanner
 
     private var statusItem: NSStatusItem?
-    private var launchAtLoginMenuItem: NSMenuItem?
+    private var statusMenu: NSMenu?
 
     init(
         activateApp: @escaping () -> Void,
@@ -32,7 +41,10 @@ final class AppShellCoordinator: NSObject, NSMenuItemValidation {
         isLaunchAtLoginSupported: @escaping () -> Bool,
         isLaunchAtLoginEnabled: @escaping () -> Bool,
         setLaunchAtLoginEnabled: @escaping (Bool) throws -> Void,
-        originalTranscript: @escaping () -> String? = { nil }
+        originalTranscript: @escaping () -> String? = { nil },
+        toggleDictation: @escaping () -> Void = {},
+        currentDictationState: @escaping () -> DictationWorkflowCoordinator.DictationState = { .idle },
+        currentAttentionBanner: @escaping () -> AttentionBanner = { .none }
     ) {
         self.activateApp = activateApp
         self.currentExternalApp = currentExternalApp
@@ -45,20 +57,29 @@ final class AppShellCoordinator: NSObject, NSMenuItemValidation {
         self.isLaunchAtLoginEnabled = isLaunchAtLoginEnabled
         self.setLaunchAtLoginEnabled = setLaunchAtLoginEnabled
         self.originalTranscript = originalTranscript
+        self.toggleDictation = toggleDictation
+        self.currentDictationState = currentDictationState
+        self.currentAttentionBanner = currentAttentionBanner
     }
 
     /// Groq's text from before phantom phrases were removed, so a wrong
-    /// removal can be recovered. Enabled only after one.
+    /// removal can be recovered. Shown only after one.
     @objc private func copyOriginalTranscript() {
         guard let text = originalTranscript() else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
 
+    @objc private func triggerDictationFromMenu() {
+        toggleDictation()
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(copyOriginalTranscript): return originalTranscript() != nil
         case #selector(toggleLaunchAtLogin): return isLaunchAtLoginSupported()
+        case #selector(triggerDictationFromMenu):
+            return Self.primaryMenuItemPresentation(for: currentDictationState()).isEnabled
         default: return true
         }
     }
@@ -69,13 +90,37 @@ final class AppShellCoordinator: NSObject, NSMenuItemValidation {
     }
 
     func refreshLaunchAtLoginMenuState() {
-        guard let item = launchAtLoginMenuItem else { return }
-        let presentation = Self.launchAtLoginMenuPresentation(
-            isSupported: isLaunchAtLoginSupported(),
-            isEnabled: isLaunchAtLoginEnabled()
+        guard let menu = statusMenu else { return }
+        populateStatusMenu(menu)
+    }
+
+    func updateMenuBarIcon(for state: DictationWorkflowCoordinator.DictationState) {
+        let symbolName: String
+        switch state {
+        case .recording:
+            symbolName = "waveform.circle.fill"
+        case .processing, .pendingPaste:
+            symbolName = "waveform.circle"
+        case .error:
+            symbolName = "exclamationmark.circle"
+        case .idle, .notice:
+            symbolName = "waveform"
+        }
+        let img = NSImage(
+            systemSymbolName: symbolName,
+            accessibilityDescription: AppStrings.App.iconAccessibilityDescription
+        ) ?? NSImage(
+            systemSymbolName: "waveform",
+            accessibilityDescription: AppStrings.App.iconAccessibilityDescription
         )
-        item.state = presentation.isOn ? .on : .off
-        item.isEnabled = presentation.isEnabled
+        img?.isTemplate = true
+        statusItem?.button?.image = img
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === statusMenu {
+            populateStatusMenu(menu)
+        }
     }
 
     @objc func showSettingsFromMenu() {
@@ -122,6 +167,158 @@ final class AppShellCoordinator: NSObject, NSMenuItemValidation {
         return .init(isEnabled: true, isOn: isEnabled)
     }
 
+    struct PrimaryMenuItemPresentation: Equatable {
+        let title: String
+        let isEnabled: Bool
+    }
+
+    static func primaryMenuItemPresentation(
+        for state: DictationWorkflowCoordinator.DictationState
+    ) -> PrimaryMenuItemPresentation {
+        switch DictationWorkflowCoordinator.toggleAction(for: state) {
+        case .startRecording:
+            return .init(title: AppStrings.Menu.startDictation, isEnabled: true)
+        case .stopAndTranscribe:
+            return .init(title: AppStrings.Menu.stopDictation, isEnabled: true)
+        case .handleError(.retryable):
+            return .init(title: AppStrings.Menu.retryTranscription, isEnabled: true)
+        case .handleError(.tooLarge):
+            return .init(title: AppStrings.Menu.newDictation, isEnabled: true)
+        case .handleError(.invalidKey), .handleError(.restrictedAccount):
+            return .init(title: AppStrings.Menu.openSettingsAction, isEnabled: true)
+        case .handleError(.micDenied):
+            return .init(title: AppStrings.Menu.openMicSettingsAction, isEnabled: true)
+        case .handleError(.other):
+            return .init(title: AppStrings.Menu.startDictation, isEnabled: false)
+        case .ignore:
+            switch state {
+            case .processing, .pendingPaste:
+                return .init(title: AppStrings.Menu.transcribing, isEnabled: false)
+            default:
+                return .init(title: AppStrings.Menu.startDictation, isEnabled: false)
+            }
+        }
+    }
+
+    static func buildStatusMenu(
+        attentionBanner: AttentionBanner,
+        dictationState: DictationWorkflowCoordinator.DictationState,
+        hasOriginalTranscript: Bool,
+        launchAtLogin: LaunchAtLoginMenuPresentation,
+        target: AnyObject?
+    ) -> NSMenu {
+        let menu = NSMenu()
+        populate(
+            menu: menu,
+            attentionBanner: attentionBanner,
+            dictationState: dictationState,
+            hasOriginalTranscript: hasOriginalTranscript,
+            launchAtLogin: launchAtLogin,
+            target: target
+        )
+        return menu
+    }
+
+    private static func populate(
+        menu: NSMenu,
+        attentionBanner: AttentionBanner,
+        dictationState: DictationWorkflowCoordinator.DictationState,
+        hasOriginalTranscript: Bool,
+        launchAtLogin: LaunchAtLoginMenuPresentation,
+        target: AnyObject?
+    ) {
+        menu.removeAllItems()
+
+        switch attentionBanner {
+        case .none:
+            break
+        case .setupAPIKey:
+            let item = NSMenuItem(
+                title: AppStrings.Menu.setupAPIKey,
+                action: #selector(showSettingsFromMenu),
+                keyEquivalent: ""
+            )
+            item.target = target
+            menu.addItem(item)
+            menu.addItem(.separator())
+        case .permissionsNeeded:
+            let item = NSMenuItem(
+                title: AppStrings.Menu.permissionsNeeded,
+                action: #selector(showSettingsFromMenu),
+                keyEquivalent: ""
+            )
+            item.target = target
+            menu.addItem(item)
+            menu.addItem(.separator())
+        }
+
+        let primary = primaryMenuItemPresentation(for: dictationState)
+        let primaryItem = NSMenuItem(
+            title: primary.title,
+            action: primary.isEnabled ? #selector(triggerDictationFromMenu) : nil,
+            keyEquivalent: ""
+        )
+        primaryItem.target = target
+        primaryItem.isEnabled = primary.isEnabled
+        menu.addItem(primaryItem)
+
+        if hasOriginalTranscript {
+            let copyOriginalItem = NSMenuItem(
+                title: AppStrings.Menu.copyOriginal,
+                action: #selector(copyOriginalTranscript),
+                keyEquivalent: ""
+            )
+            copyOriginalItem.target = target
+            menu.addItem(copyOriginalItem)
+        }
+
+        menu.addItem(.separator())
+
+        let launchAtLoginItem = NSMenuItem(
+            title: AppStrings.Menu.launchAtLogin,
+            action: #selector(toggleLaunchAtLogin),
+            keyEquivalent: ""
+        )
+        launchAtLoginItem.target = target
+        launchAtLoginItem.state = launchAtLogin.isOn ? .on : .off
+        launchAtLoginItem.isEnabled = launchAtLogin.isEnabled
+        menu.addItem(launchAtLoginItem)
+
+        let settingsItem = NSMenuItem(
+            title: AppStrings.Menu.settings,
+            action: #selector(showSettingsFromMenu),
+            keyEquivalent: ","
+        )
+        settingsItem.target = target
+        menu.addItem(settingsItem)
+
+        let aboutItem = NSMenuItem(
+            title: AppStrings.Menu.about,
+            action: #selector(showAbout),
+            keyEquivalent: ""
+        )
+        aboutItem.target = target
+        menu.addItem(aboutItem)
+
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: AppStrings.Menu.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+    }
+
+    private func populateStatusMenu(_ menu: NSMenu) {
+        let presentation = Self.launchAtLoginMenuPresentation(
+            isSupported: isLaunchAtLoginSupported(),
+            isEnabled: isLaunchAtLoginEnabled()
+        )
+        Self.populate(
+            menu: menu,
+            attentionBanner: currentAttentionBanner(),
+            dictationState: currentDictationState(),
+            hasOriginalTranscript: originalTranscript() != nil,
+            launchAtLogin: presentation,
+            target: self
+        )
+    }
+
     private func buildAppMenu() {
         let mainMenu = NSMenu()
 
@@ -148,47 +345,13 @@ final class AppShellCoordinator: NSObject, NSMenuItemValidation {
 
     private func buildMenuBar() {
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(
-            systemSymbolName: "waveform",
-            accessibilityDescription: AppStrings.App.iconAccessibilityDescription
-        )
+        self.statusItem = statusItem
+        updateMenuBarIcon(for: currentDictationState())
 
         let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: AppStrings.Menu.about, action: #selector(showAbout), keyEquivalent: ""))
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: AppStrings.Menu.triggerHint, action: nil, keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: AppStrings.Menu.cancelHint, action: nil, keyEquivalent: ""))
-        menu.addItem(.separator())
-
-        let launchAtLoginItem = NSMenuItem(
-            title: AppStrings.Menu.launchAtLogin,
-            action: #selector(toggleLaunchAtLogin),
-            keyEquivalent: ""
-        )
-        launchAtLoginItem.target = self
-        menu.addItem(launchAtLoginItem)
-        launchAtLoginMenuItem = launchAtLoginItem
-        refreshLaunchAtLoginMenuState()
-
-        let settingsItem = NSMenuItem(
-            title: AppStrings.Menu.settings,
-            action: #selector(showSettingsFromMenu),
-            keyEquivalent: ","
-        )
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-
-        let copyOriginalItem = NSMenuItem(
-            title: AppStrings.Menu.copyOriginal,
-            action: #selector(copyOriginalTranscript),
-            keyEquivalent: ""
-        )
-        copyOriginalItem.target = self
-        menu.addItem(copyOriginalItem)
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: AppStrings.Menu.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.delegate = self
+        populateStatusMenu(menu)
         statusItem.menu = menu
-
-        self.statusItem = statusItem
+        self.statusMenu = menu
     }
 }

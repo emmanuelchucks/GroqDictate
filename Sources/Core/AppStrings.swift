@@ -7,8 +7,15 @@ enum AppStrings {
     }
 
     enum Menu {
-        static let triggerHint = "Right ⌘ — start / stop"
-        static let cancelHint = "Esc — cancel"
+        static let startDictation = "Start Dictation (Right ⌘)"
+        static let stopDictation = "Stop Dictation (Right ⌘)"
+        static let retryTranscription = "Retry Transcription (Right ⌘)"
+        static let newDictation = "New Dictation (Right ⌘)"
+        static let openSettingsAction = "Open Settings…"
+        static let openMicSettingsAction = "Open Microphone Settings…"
+        static let transcribing = "Transcribing…"
+        static let setupAPIKey = "Set up Groq API key…"
+        static let permissionsNeeded = "Permissions needed — Settings…"
         static let about = "About GroqDictate"
         static let launchAtLogin = "Launch at Login"
         static let settings = "Settings…"
@@ -21,8 +28,8 @@ enum AppStrings {
         static let github = "GitHub"
         static let dismiss = "OK"
         static let shortcutsTitle = "Shortcuts"
-        static let triggerShortcut = "Right ⌘  Start/stop"
-        static let cancelShortcut = "Esc  Cancel/dismiss"
+        static let triggerShortcut = "Right ⌘  Start / stop"
+        static let cancelShortcut = "Esc  Cancel / dismiss"
     }
 
     enum EditMenu {
@@ -36,16 +43,16 @@ enum AppStrings {
     }
 
     enum Panel {
-        static let recording = "● Recording"
-        static let transcribing = "⟳ Transcribing…"
-        static let copiedToClipboard = "✓ Copied to clipboard"
-        static let copiedToClipboardAutoPasteDenied = "✓ Copied to clipboard"
-        static let clipboardWriteFailed = "⚠ Clipboard unavailable"
-        static let escCancel = "esc to cancel"
-        static let escDismiss = "esc to dismiss"
-        static let retry = "⌘ retry"
-        static let newRecording = "⌘ new"
-        static let settings = "⌘ settings"
+        static let startingMic = "Starting…"
+        static let recording = "Recording"
+        static let transcribing = "Transcribing"
+        static let copiedToClipboard = "Copied"
+        static let copiedToClipboardAutoPasteDenied = "Copied · press ⌘V"
+        static let clipboardWriteFailed = "Clipboard unavailable"
+        static let escHint = "Esc"
+        static let retry = "Retry"
+        static let newRecording = "New"
+        static let settings = "Settings"
     }
 
     enum Setup {
@@ -56,9 +63,20 @@ enum AppStrings {
         static let inputGainLabel = "Input Gain"
         static let spellingFixesLabel = "Spelling Fixes"
         static let spellingFixesHint = "One per line, e.g. Groq: grog, grok"
-        static let keyHint = "Free from console.groq.com → Stored in Keychain."
-        static let done = "Done"
+        static let keyHint = "Stored in Keychain · console.groq.com"
+        static let save = "Save"
+        static let checking = "Checking…"
+        static let diagnostics = "Diagnostics…"
         static let systemDefaultMic = "System Default"
+
+        static let permissionMicrophone = "Microphone"
+        static let permissionAccessibility = "Accessibility"
+        static let permissionInputMonitoring = "Input Monitoring"
+        static let permissionAllowed = "Allowed"
+        static let permissionNeeded = "Permission needed"
+        static let permissionRetoggleNeeded = "Re-toggle in Settings"
+        static let grantButton = "Grant"
+        static let privacySettingsButton = "Privacy Settings"
 
         static let keyEmpty = "API key cannot be empty."
         static let keyInvalid = "Invalid key — should start with gsk_"
@@ -68,23 +86,6 @@ enum AppStrings {
         static let modelUnavailable = "Model unavailable"
         static func keychainError(_ message: String) -> String { "Keychain error: \(message)" }
         static func validationFailed(_ message: String) -> String { "Groq check failed" }
-    }
-
-    enum Permissions {
-        static let microphoneDeniedTitle = "Microphone access required"
-        static let microphoneDeniedMessage = "Enable Microphone for GroqDictate in \(AppConstants.PermissionNavigation.microphone)."
-
-        static let accessibilityDeniedTitle = "Accessibility access required"
-        static let accessibilityDeniedMessage = "Enable Accessibility for GroqDictate in \(AppConstants.PermissionNavigation.accessibility) so it can inspect the focused field and participate in auto-paste."
-
-        static let inputMonitoringDeniedTitle = "Input Monitoring access required"
-        static let inputMonitoringDeniedMessage = "Enable Input Monitoring for GroqDictate in \(AppConstants.PermissionNavigation.inputMonitoring) for the most reliable global Right Command and Esc hotkeys."
-
-        static let postEventDeniedTitle = "Auto-paste permission required"
-        static let postEventDeniedMessage = "GroqDictate copied the transcription to your clipboard because macOS denied auto-paste (PostEvent). Enable GroqDictate in \(AppConstants.PermissionNavigation.postEvent) so it can send Command-V to the active app."
-
-        static let openSystemSettings = "Open System Settings"
-        static let notNow = "Not now"
     }
 
     enum Errors {

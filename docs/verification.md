@@ -35,6 +35,12 @@ Build the iPhone target:
 make ios-build
 ```
 
+Install a locally signed Release app to `/Applications/GroqDictate.app` (verifying `DEVELOPMENT_TEAM` before replacing the bundle so TCC permissions stay intact):
+
+```bash
+make install
+```
+
 Run a fresh macOS debug app with persistent diagnostics:
 
 ```bash

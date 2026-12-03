@@ -77,7 +77,7 @@ Do not restore the previous clipboard by default.
 
 The app records 16 kHz mono 16-bit PCM WAV. After stop, it preserves the captured audio and may compress to FLAC when the file is large enough to justify the size/latency tradeoff.
 
-The input AudioQueue is briefly prepared during runtime bootstrap, then stopped while idle so macOS does not show a persistent microphone indicator. Recording start restarts the prepared queue and shows the waveform panel immediately with only the cancel hint. The UI adds the normal recording label when nonzero input is observed, making waveform movement the speak-now cue for wireless devices that wake slowly. A constant warm input stream was tested and was reliable, but intentionally rejected as the default because it keeps macOS's microphone indicator on while idle.
+The input AudioQueue is briefly prepared during runtime bootstrap, then stopped while idle so macOS does not show a persistent microphone indicator. Recording start restarts the prepared queue and shows the fixed-height waveform panel immediately in a quiet starting state. When nonzero input is observed, the status dot switches to red (`Recording` + elapsed duration) and the waveform animates live, making waveform movement and the red indicator the speak-now cue for wireless devices that wake slowly. A constant warm input stream was tested and was reliable, but intentionally rejected as the default because it keeps macOS's microphone indicator on while idle.
 
 Normal stop drains a small number of input buffers before finalizing the WAV, then stops idle input again. Cancel paths discard the active session promptly and stop idle input. Full input queue teardown is reserved for app shutdown or device reconfiguration.
 

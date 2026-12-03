@@ -21,7 +21,9 @@ IOS_BUILD_DESTINATION := generic/platform=iOS Simulator
 
 DEBUG_APP := $(DERIVED_DATA)/Build/Products/Debug/$(APP_NAME).app
 DEBUG_EXECUTABLE := $(DEBUG_APP)/Contents/MacOS/$(APP_NAME)
-RELEASE_APP_UNSIGNED := $(DERIVED_DATA)/Build/Products/Release/$(APP_NAME).app
+RELEASE_APP := $(DERIVED_DATA)/Build/Products/Release/$(APP_NAME).app
+RELEASE_APP_UNSIGNED := $(RELEASE_APP)
+GIT_COMMIT := $(shell git describe --always --dirty 2>/dev/null || echo "")
 VALIDATE_RESULT_DIR := $(BUILD_ROOT)/ValidateResults
 VALIDATE_RESULT_BUNDLE := $(VALIDATE_RESULT_DIR)/$(APP_NAME).xcresult
 LOCAL_TEST_RESULT_DIR := $(BUILD_ROOT)/LocalTestResults
@@ -47,7 +49,7 @@ INSTALL ?= 0
 DEBUG_PERSIST ?= 0
 TEST_ONLY ?=
 
-.PHONY: help doctor clean reset generate verify-generated-project validate dev run test ios-build release
+.PHONY: help doctor clean reset generate verify-generated-project validate dev install run test ios-build release
 
 help:
 	@echo "GroqDictate pipeline (simplified)"
@@ -57,7 +59,8 @@ help:
 	@echo "  make verify-generated-project  Ensure committed $(PROJECT) matches project.yml"
 	@echo "  make test                   Run signed local Debug tests"
 	@echo "  make validate               Run unsigned automation validation"
-	@echo "  make dev                    Build Debug, install to /Applications, run"
+	@echo "  make dev                    Build Debug, verify team $(DEVELOPMENT_TEAM), install to /Applications, run"
+	@echo "  make install                Build signed Release (team $(DEVELOPMENT_TEAM)), verify TCC team, install to /Applications, run"
 	@echo "  make ios-build              Build the unsigned iPhone simulator app"
 	@echo "  make run                    Alias for make dev"
 	@echo "  make release                Build Release, sign, notarize, verify"
@@ -213,8 +216,11 @@ dev:
 		-destination "$(DEV_DESTINATION)" \
 		-derivedDataPath "$(DERIVED_DATA)" \
 		DEVELOPMENT_TEAM="$(DEVELOPMENT_TEAM)" \
+		GIT_COMMIT="$(GIT_COMMIT)" \
 		-quiet; \
 	test -d "$(DEBUG_APP)" || { echo "❌ Debug build output missing"; exit 1; }; \
+	actual_team="$$(codesign -dvvv "$(DEBUG_APP)" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -n1)"; \
+	test "$$actual_team" = "$(DEVELOPMENT_TEAM)" || { echo "❌ Expected TeamIdentifier=$(DEVELOPMENT_TEAM), got '$$actual_team' (refusing to install and break TCC)"; exit 1; }; \
 	mkdir -p "$$(dirname "$(APP_PATH)")"; \
 	pkill -x "$(APP_NAME)" >/dev/null 2>&1 || true; \
 	if [ -d "$(APP_PATH)" ]; then \
@@ -223,11 +229,40 @@ dev:
 		cp -R "$(DEBUG_APP)" "$(APP_PATH)"; \
 	fi; \
 	test -x "$(INSTALLED_EXECUTABLE)" || { echo "❌ Executable not found: $(INSTALLED_EXECUTABLE)"; exit 1; }; \
+	codesign --verify --deep --strict "$(APP_PATH)"; \
+	/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$(APP_PATH)"; \
 	if [ "$(DEBUG_PERSIST)" = "1" ]; then \
 		defaults write "$(BUNDLE_ID)" debug-logging-enabled -bool true; \
 		echo "✅ Persistent debug logging enabled"; \
 	fi; \
-	echo "✅ Debug app installed: $(APP_PATH)"; \
+	echo "✅ Debug app installed (team $(DEVELOPMENT_TEAM), commit $(GIT_COMMIT)): $(APP_PATH)"; \
+	open -a "$(APP_PATH)"
+
+install:
+	@set -euo pipefail; \
+	xcodebuild \
+		-project "$(PROJECT)" \
+		-scheme "$(SCHEME)" \
+		-configuration Release \
+		-destination "$(DEV_DESTINATION)" \
+		-derivedDataPath "$(DERIVED_DATA)" \
+		DEVELOPMENT_TEAM="$(DEVELOPMENT_TEAM)" \
+		GIT_COMMIT="$(GIT_COMMIT)" \
+		-quiet; \
+	test -d "$(RELEASE_APP)" || { echo "❌ Release build output missing"; exit 1; }; \
+	actual_team="$$(codesign -dvvv "$(RELEASE_APP)" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -n1)"; \
+	test "$$actual_team" = "$(DEVELOPMENT_TEAM)" || { echo "❌ Expected TeamIdentifier=$(DEVELOPMENT_TEAM), got '$$actual_team' (refusing to install and break TCC)"; exit 1; }; \
+	mkdir -p "$$(dirname "$(APP_PATH)")"; \
+	pkill -x "$(APP_NAME)" >/dev/null 2>&1 || true; \
+	if [ -d "$(APP_PATH)" ]; then \
+		rsync -a --delete "$(RELEASE_APP)/" "$(APP_PATH)/"; \
+	else \
+		cp -R "$(RELEASE_APP)" "$(APP_PATH)"; \
+	fi; \
+	test -x "$(INSTALLED_EXECUTABLE)" || { echo "❌ Executable not found: $(INSTALLED_EXECUTABLE)"; exit 1; }; \
+	codesign --verify --deep --strict "$(APP_PATH)"; \
+	/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$(APP_PATH)"; \
+	echo "✅ Signed Release app installed (team $(DEVELOPMENT_TEAM), commit $(GIT_COMMIT)): $(APP_PATH)"; \
 	open -a "$(APP_PATH)"
 
 run: dev

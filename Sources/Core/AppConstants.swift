@@ -14,15 +14,6 @@ enum AppConstants {
         static let projectGitHub = URL(string: "https://github.com/emmanuelchucks/GroqDictate")!
     }
 
-    enum PermissionNavigation {
-        private static let privacyAndSecurity = "System Settings > Privacy & Security"
-
-        static let microphone = "\(privacyAndSecurity) > Microphone"
-        static let accessibility = "\(privacyAndSecurity) > Accessibility"
-        static let inputMonitoring = "\(privacyAndSecurity) > Input Monitoring"
-        static let postEvent = accessibility
-    }
-
     enum Accessibility {
         static let apiNotificationName = Notification.Name("com.apple.accessibility.api")
     }
@@ -50,5 +41,6 @@ enum AppConstants {
     enum Timing {
         static let simulatedPasteDelay: TimeInterval = 0.2
         static let noticeDuration: TimeInterval = 1.2
+        static let autoPasteBlockedNoticeDuration: TimeInterval = 2.4
     }
 }

@@ -73,6 +73,82 @@ final class AppShellCoordinatorTests: XCTestCase {
         XCTAssertEqual(openedURLs, [AppConstants.URLs.projectGitHub])
     }
 
+    func testBuildStatusMenu_healthyIdleIsMinimalAndHidesUnavailableItems() {
+        let menu = AppShellCoordinator.buildStatusMenu(
+            attentionBanner: .none,
+            dictationState: .idle,
+            hasOriginalTranscript: false,
+            launchAtLogin: .init(isEnabled: true, isOn: true),
+            target: nil
+        )
+        let titles = menu.items.filter { !$0.isSeparatorItem }.map(\.title)
+        XCTAssertEqual(titles, [
+            AppStrings.Menu.startDictation,
+            AppStrings.Menu.launchAtLogin,
+            AppStrings.Menu.settings,
+            AppStrings.Menu.about,
+            AppStrings.Menu.quit
+        ])
+    }
+
+    func testBuildStatusMenu_surfacesAttentionBannerAndOriginalTranscriptOnlyWhenRelevant() {
+        let menu = AppShellCoordinator.buildStatusMenu(
+            attentionBanner: .permissionsNeeded,
+            dictationState: .error(.retryable),
+            hasOriginalTranscript: true,
+            launchAtLogin: .init(isEnabled: true, isOn: false),
+            target: nil
+        )
+        let titles = menu.items.filter { !$0.isSeparatorItem }.map(\.title)
+        XCTAssertEqual(titles, [
+            AppStrings.Menu.permissionsNeeded,
+            AppStrings.Menu.retryTranscription,
+            AppStrings.Menu.copyOriginal,
+            AppStrings.Menu.launchAtLogin,
+            AppStrings.Menu.settings,
+            AppStrings.Menu.about,
+            AppStrings.Menu.quit
+        ])
+    }
+
+    func testPrimaryMenuItemPresentation_matchesToggleActionAcrossStates() {
+        XCTAssertEqual(
+            AppShellCoordinator.primaryMenuItemPresentation(for: .idle),
+            .init(title: AppStrings.Menu.startDictation, isEnabled: true)
+        )
+        XCTAssertEqual(
+            AppShellCoordinator.primaryMenuItemPresentation(for: .recording),
+            .init(title: AppStrings.Menu.stopDictation, isEnabled: true)
+        )
+        XCTAssertEqual(
+            AppShellCoordinator.primaryMenuItemPresentation(for: .processing),
+            .init(title: AppStrings.Menu.transcribing, isEnabled: false)
+        )
+        XCTAssertEqual(
+            AppShellCoordinator.primaryMenuItemPresentation(for: .notice),
+            .init(title: AppStrings.Menu.startDictation, isEnabled: false)
+        )
+        XCTAssertEqual(
+            AppShellCoordinator.primaryMenuItemPresentation(for: .error(.retryable)),
+            .init(title: AppStrings.Menu.retryTranscription, isEnabled: true)
+        )
+        XCTAssertEqual(
+            AppShellCoordinator.primaryMenuItemPresentation(for: .error(.invalidKey)),
+            .init(title: AppStrings.Menu.openSettingsAction, isEnabled: true)
+        )
+        XCTAssertEqual(
+            AppShellCoordinator.primaryMenuItemPresentation(for: .error(.other)),
+            .init(title: AppStrings.Menu.startDictation, isEnabled: false)
+        )
+    }
+
+    func testWaveformDurationFormatting_matchesIOSFormat() {
+        XCTAssertEqual(WaveformView.formatDuration(0), "0:00")
+        XCTAssertEqual(WaveformView.formatDuration(14), "0:14")
+        XCTAssertEqual(WaveformView.formatDuration(98), "1:38")
+        XCTAssertEqual(WaveformView.formatDuration(3665), "1:01:05")
+    }
+
     private func makeCoordinator(
         activateApp: @escaping () -> Void = {},
         currentExternalApp: @escaping () -> NSRunningApplication? = { nil },

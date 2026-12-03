@@ -140,6 +140,27 @@ final class SetupConfigurationController {
             request.spellingFixes.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SpellingFixes.maximumCharacters)
         )
 
+        // Skip remote validation when only local preferences (mic, gain, spelling fixes) changed.
+        if !state.existingAPIKey.isEmpty
+            && key == state.existingAPIKey
+            && selectedModelID == state.selectedModelID
+        {
+            savePreferences(selectedModelID, selectedMicrophoneID, request.inputGain)
+            saveSpellingFixes(spellingFixes)
+            AppLog.metric(
+                "setup_save",
+                category: .app,
+                level: .event,
+                values: [
+                    "model": selectedModelID,
+                    "remote_validation": "skipped_unchanged_credentials",
+                    "result": "saved"
+                ]
+            )
+            completion(.success(()))
+            return
+        }
+
         validateRemotely(key, selectedModelID) { [saveAPIKey, savePreferences, saveSpellingFixes] validationResult in
             AppLog.metric(
                 "setup_validation",

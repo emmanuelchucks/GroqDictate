@@ -31,11 +31,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private static var isRunningUnderXCTest: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if Self.isRunningUnderXCTest {
+            return
+        }
         AppLog.audit("application did finish launching", category: .app)
         logRuntimeEnvironment()
         repairLaunchAtLoginRegistrationIfNeeded()
         shellCoordinator.installMenus()
+        wirePanelActions()
         wireFocusTracking()
         wireHotkeys()
 
@@ -63,6 +72,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             workflow.presentRuntimePanelForReopen()
         }
         return false
+    }
+
+    private func wirePanelActions() {
+        panel.waveformView.onAction = { [weak self] in
+            self?.workflow.toggle(source: "panel_button")
+        }
     }
 
     private func wireFocusTracking() {
@@ -129,7 +144,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSWorkspace.shared.open(url)
             },
             currentVersion: {
-                Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+                let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+                let commit = (Bundle.main.object(forInfoDictionaryKey: "GitCommit") as? String ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if let version, !version.isEmpty, !commit.isEmpty, !commit.hasPrefix("$(") {
+                    return "\(version) (\(commit))"
+                }
+                return version
             },
             showSettings: { [weak self] in
                 self?.setupCoordinator.show(isOnboarding: false)
@@ -156,14 +177,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             originalTranscript: { [weak self] in
                 self?.workflow.lastOriginalTranscript
+            },
+            toggleDictation: { [weak self] in
+                self?.workflow.toggle(source: "menu")
+            },
+            currentDictationState: { [weak self] in
+                self?.workflow.state ?? .idle
+            },
+            currentAttentionBanner: {
+                guard Config.hasAPIKey else { return .setupAPIKey }
+                let snap = PermissionService.shared.preflight()
+                let permissionsOK = snap.microphone == .authorized
+                    && snap.accessibility == .trusted
+                    && snap.postEvent != .denied
+                    && snap.listenEvent != .denied
+                return permissionsOK ? .none : .permissionsNeeded
             }
         )
     }
 
     private func makeSetupCoordinator() -> SetupWindowCoordinator {
         SetupWindowCoordinator(
-            makeWindow: { [setupConfigurationController] in
-                SetupWindow(configurationController: setupConfigurationController)
+            makeWindow: { [weak self, setupConfigurationController] in
+                let allowPreview = (self?.workflow.state ?? .idle) == .idle
+                return SetupWindow(
+                    configurationController: setupConfigurationController,
+                    enableLiveMicPreview: allowPreview
+                )
             },
             activateApp: {
                 NSApp.activate(ignoringOtherApps: true)
@@ -186,7 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makeWorkflowCoordinator() -> DictationWorkflowCoordinator {
-        DictationWorkflowCoordinator(
+        let coordinator = DictationWorkflowCoordinator(
             recorder: recorder,
             focusTracker: focusTracker,
             pasteTargetInspector: pasteTargetInspector,
@@ -207,8 +247,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.panel.waveformView.showError(message, action: action)
                     self?.panel.show()
                 },
-                showNotice: { [weak self] message in
-                    self?.panel.waveformView.showNotice(message)
+                showNotice: { [weak self] message, tone in
+                    self?.panel.waveformView.showNotice(message, tone: tone)
                     self?.panel.show()
                 },
                 showProcessing: { [weak self] in
@@ -224,6 +264,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             )
         )
+        coordinator.onStateChanged = { [weak self] state in
+            self?.shellCoordinator.updateMenuBarIcon(for: state)
+        }
+        return coordinator
     }
 
     private func logRuntimeEnvironment() {
@@ -352,6 +396,279 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isLaunchAtLoginRegistered && !isEligibleForLaunchAtLoginRegistration(bundleURL: bundleURL)
     }
 }
+
+#if DEBUG
+private enum QARenderRunner {
+    static func run(to dir: URL) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let panel = FloatingPanel()
+        panel.show()
+
+        func capture2xRep(_ view: NSView) -> NSBitmapImageRep? {
+            view.layoutSubtreeIfNeeded()
+            view.displayIfNeeded()
+            let bounds = view.bounds
+            let scale = 2
+            let pxW = max(1, Int(ceil(bounds.width)) * scale)
+            let pxH = max(1, Int(ceil(bounds.height)) * scale)
+            guard let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: pxW,
+                pixelsHigh: pxH,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ) else { return nil }
+            rep.size = bounds.size
+            view.cacheDisplay(in: bounds, to: rep)
+            return rep
+        }
+
+        func snapView2x(_ view: NSView, _ name: String) {
+            guard let rep = capture2xRep(view) else { return }
+            if let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: dir.appendingPathComponent(name))
+            }
+            print("SNAP \(name) pt=\(Int(view.bounds.width))x\(Int(view.bounds.height)) px=\(rep.pixelsWide)x\(rep.pixelsHigh)")
+        }
+
+        let sampleLevels: [CGFloat] = (0..<48).map { i in
+            let t = Double(i) / 47.0
+            let env = sin(t * .pi)
+            let raw = 0.16 + 0.72 * abs(sin(Double(i) * 0.52 + 0.4)) * (0.45 + 0.55 * env)
+            return CGFloat(min(0.95, raw))
+        }
+
+        // s01: Starting mic (fixed 320x86, muted gray dot + Starting… + Esc)
+        panel.waveformView.applyQASnapshot(startingMic: true)
+        snapView2x(panel.waveformView, "s01_panel_starting_mic.png")
+
+        // s02: Recording (fixed 320x86, live white bars + steady red dot + Recording 0:14 + Esc)
+        panel.waveformView.applyQASnapshot(recordingLevels: sampleLevels, durationSeconds: 14)
+        snapView2x(panel.waveformView, "s02_panel_recording.png")
+
+        // s03: Transcribing (fixed 320x86, calm blue wave + steady blue dot + Transcribing 0:14 + Esc)
+        panel.waveformView.applyQASnapshot(processingPhase: 1.8, durationSeconds: 14)
+        snapView2x(panel.waveformView, "s03_panel_transcribing.png")
+
+        // s04: Copied (same 320x86, frozen dimmed bars + green dot + Copied 0:14, clears itself)
+        panel.waveformView.applyQASnapshot(settledLevels: sampleLevels, durationSeconds: 14)
+        panel.waveformView.showNotice(AppStrings.Panel.copiedToClipboard, tone: .success)
+        snapView2x(panel.waveformView, "s04_panel_copied.png")
+
+        // s05: Auto-paste blocked (same 320x86, frozen dimmed bars + green dot + Copied · press ⌘V)
+        panel.waveformView.applyQASnapshot(settledLevels: sampleLevels, durationSeconds: 14)
+        panel.waveformView.showNotice(AppStrings.Panel.copiedToClipboardAutoPasteDenied, tone: .success)
+        snapView2x(panel.waveformView, "s05_panel_copied_autopaste_blocked.png")
+
+        // s06: Error with single Retry pill (same 320x86, frozen dimmed bars + orange dot + Check connection + Retry)
+        panel.waveformView.applyQASnapshot(settledLevels: sampleLevels, durationSeconds: 14)
+        panel.waveformView.showError(AppStrings.Errors.networkUnavailable, action: .retry)
+        snapView2x(panel.waveformView, "s06_panel_error_retry.png")
+
+        // s07: Error with single Settings pill
+        panel.waveformView.applyQASnapshot(settledLevels: [], durationSeconds: 0)
+        panel.waveformView.showError(AppStrings.Errors.invalidKey, action: .settings)
+        snapView2x(panel.waveformView, "s07_panel_error_settings.png")
+
+        // s08: Recording panel over light backdrop
+        panel.waveformView.applyQASnapshot(recordingLevels: sampleLevels, durationSeconds: 14)
+        let lightBackdrop = renderOverLightBackdrop(panelView: panel.waveformView)
+        snapView2x(lightBackdrop, "s08_panel_over_light_bg.png")
+
+        panel.dismiss()
+
+        // s09 & s10: Settings in Dark (healthy — permissions section hidden!) & Light (missing Accessibility — only that row shown!)
+        NSApp.activate(ignoringOtherApps: true)
+        let qaController = SetupConfigurationController(
+            loadAPIKey: { "gsk_example_placeholder_key_for_qa" },
+            loadSelectedModelID: { "whisper-large-v3" },
+            loadSelectedMicrophoneID: { "BlackHole2ch_UID" },
+            loadInputGain: { 1.5 },
+            loadInputDevices: {
+                [
+                    AudioDevice(uid: "BlackHole2ch_UID", name: "BlackHole 2ch", deviceID: 1),
+                    AudioDevice(uid: "KG33_UID", name: "KG-33", deviceID: 2)
+                ]
+            },
+            saveAPIKey: { _ in },
+            savePreferences: { _, _, _ in },
+            loadSpellingFixes: {
+                "Celedom: Celadon, Celedon\nGroqDictate: grog dictate, grok dictate\nGroq: grog, grok"
+            }
+        )
+
+        let allGranted = PermissionService.Snapshot(
+            microphone: .authorized,
+            accessibility: .trusted,
+            listenEvent: .granted,
+            postEvent: .granted
+        )
+        let retoggleNeeded = PermissionService.Snapshot(
+            microphone: .authorized,
+            accessibility: .trusted,
+            listenEvent: .granted,
+            postEvent: .denied
+        )
+
+        for (appearanceName, snapshot, filename) in [
+            (NSAppearance.Name.darkAqua, allGranted, "s09_settings_dark.png"),
+            (NSAppearance.Name.aqua, retoggleNeeded, "s10_settings_light.png")
+        ] {
+            let win = SetupWindow(
+                configurationController: qaController,
+                enableLiveMicPreview: false
+            )
+            win.applyQAOverrides(permissions: snapshot, meterLevel: 0.62)
+            win.appearance = NSAppearance(named: appearanceName)
+            win.makeKeyAndOrderFront(nil)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            if let frameView = win.contentView?.superview {
+                snapView2x(frameView, filename)
+            }
+            win.orderOut(nil)
+        }
+
+        // s11 & s12: Menu bar snapshots (healthy idle vs attention + retry + copy original)
+        let idleMenu = AppShellCoordinator.buildStatusMenu(
+            attentionBanner: .none,
+            dictationState: .idle,
+            hasOriginalTranscript: false,
+            launchAtLogin: .init(isEnabled: true, isOn: true),
+            target: nil
+        )
+        snapView2x(renderMenuSnapshot(menu: idleMenu), "s11_menu_idle.png")
+
+        let attentionMenu = AppShellCoordinator.buildStatusMenu(
+            attentionBanner: .permissionsNeeded,
+            dictationState: .error(.retryable),
+            hasOriginalTranscript: true,
+            launchAtLogin: .init(isEnabled: true, isOn: true),
+            target: nil
+        )
+        snapView2x(renderMenuSnapshot(menu: attentionMenu), "s12_menu_attention.png")
+    }
+
+    private static func renderOverLightBackdrop(panelView: NSView) -> NSView {
+        let pad: CGFloat = 24
+        let size = NSSize(width: panelView.bounds.width + pad * 2, height: panelView.bounds.height + pad * 2)
+        let host = NSView(frame: NSRect(origin: .zero, size: size))
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor(calibratedWhite: 0.96, alpha: 1.0).cgColor
+
+        for row in 0..<5 {
+            let line = NSView(frame: NSRect(
+                x: 18,
+                y: size.height - 26 - CGFloat(row) * 24,
+                width: size.width - 36 - CGFloat((row % 3) * 44),
+                height: 10
+            ))
+            line.wantsLayer = true
+            line.layer?.cornerRadius = 4
+            line.layer?.backgroundColor = NSColor(calibratedWhite: 0.87, alpha: 1.0).cgColor
+            host.addSubview(line)
+        }
+
+        panelView.layoutSubtreeIfNeeded()
+        panelView.displayIfNeeded()
+        let img = NSImage(size: panelView.bounds.size)
+        if let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(panelView.bounds.width) * 2,
+            pixelsHigh: Int(panelView.bounds.height) * 2,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) {
+            rep.size = panelView.bounds.size
+            panelView.cacheDisplay(in: panelView.bounds, to: rep)
+            img.addRepresentation(rep)
+        }
+        let imgView = NSImageView(frame: NSRect(x: pad, y: pad, width: panelView.bounds.width, height: panelView.bounds.height))
+        imgView.image = img
+        imgView.wantsLayer = true
+        imgView.layer?.shadowColor = NSColor.black.cgColor
+        imgView.layer?.shadowOpacity = 0.28
+        imgView.layer?.shadowRadius = 12
+        imgView.layer?.shadowOffset = CGSize(width: 0, height: -4)
+        host.addSubview(imgView)
+        return host
+    }
+
+    private static func renderMenuSnapshot(menu: NSMenu) -> NSView {
+        let menuFont = NSFont.menuFont(ofSize: 13)
+        let maxTitleW = menu.items
+            .filter { !$0.isSeparatorItem }
+            .map { ceil(($0.title as NSString).size(withAttributes: [.font: menuFont]).width) }
+            .max() ?? 160
+        let width: CGFloat = max(248, maxTitleW + 68)
+        var totalH: CGFloat = 12
+        for item in menu.items {
+            totalH += item.isSeparatorItem ? 9 : 24
+        }
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: totalH))
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 10
+        container.layer?.backgroundColor = NSColor(calibratedWhite: 0.14, alpha: 0.96).cgColor
+        container.layer?.borderWidth = 1
+        container.layer?.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.14).cgColor
+
+        var y = totalH - 6
+        for item in menu.items {
+            if item.isSeparatorItem {
+                y -= 5
+                let sep = NSView(frame: NSRect(x: 10, y: y, width: width - 20, height: 1))
+                sep.wantsLayer = true
+                sep.layer?.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.12).cgColor
+                container.addSubview(sep)
+                y -= 4
+                continue
+            }
+            y -= 24
+            if item.state == .on {
+                let check = NSTextField(labelWithString: "✓")
+                check.font = NSFont.menuFont(ofSize: 12)
+                check.textColor = NSColor(calibratedWhite: 0.90, alpha: 1)
+                check.frame = NSRect(x: 8, y: y + 3, width: 14, height: 18)
+                container.addSubview(check)
+            }
+            let title = NSTextField(labelWithString: item.title)
+            title.font = menuFont
+            title.textColor = item.isEnabled ? NSColor(calibratedWhite: 0.94, alpha: 1) : NSColor(calibratedWhite: 0.52, alpha: 1)
+            title.frame = NSRect(x: 24, y: y + 3, width: width - 58, height: 18)
+            container.addSubview(title)
+
+            if !item.keyEquivalent.isEmpty {
+                let right = NSTextField(labelWithString: "⌘" + item.keyEquivalent.uppercased())
+                right.font = NSFont.menuFont(ofSize: 12)
+                right.alignment = .right
+                right.textColor = NSColor(calibratedWhite: 0.56, alpha: 1)
+                right.frame = NSRect(x: width - 48, y: y + 4, width: 34, height: 16)
+                container.addSubview(right)
+            }
+        }
+        return container
+    }
+}
+#endif
+
+#if DEBUG
+let args = CommandLine.arguments
+if args.count == 3, args[1] == "--qa-render" {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    QARenderRunner.run(to: URL(fileURLWithPath: args[2], isDirectory: true))
+    exit(0)
+}
+#endif
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
