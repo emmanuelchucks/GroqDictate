@@ -83,7 +83,7 @@ Run these against a Debug or release-candidate build when the touched area warra
 ### Settings
 
 1. Open Settings from the menu bar.
-2. Confirm the API key field is focused immediately.
+2. Confirm the API key field is focused immediately when no key is saved (and unfocused when a key is already configured).
 3. Change model, microphone, or gain; save; reopen Settings; confirm values persist.
 4. Close Settings with the window close button after unsaved edits; confirm previous values remain unchanged.
 5. If API/model validation changed, verify:

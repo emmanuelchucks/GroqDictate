@@ -103,13 +103,15 @@ private final class SettingsMicPreview {
         retainedOwner = owner
 
         if let deviceUID, !deviceUID.isEmpty {
-            var uidCF: CFString = deviceUID as CFString
-            AudioQueueSetProperty(
-                queue,
-                kAudioQueueProperty_CurrentDevice,
-                &uidCF,
-                UInt32(MemoryLayout<CFString>.size)
-            )
+            var cfUID: CFString? = deviceUID as CFString
+            withUnsafeMutablePointer(to: &cfUID) { pointer in
+                _ = AudioQueueSetProperty(
+                    queue,
+                    kAudioQueueProperty_CurrentDevice,
+                    pointer,
+                    UInt32(MemoryLayout<CFString?>.size)
+                )
+            }
         }
 
         for _ in 0..<3 {
@@ -145,7 +147,10 @@ private final class SettingsMicPreview {
                 sumSq += scaled * scaled
             }
             let rms = sqrt(sumSq / Float(sampleCount))
-            let level = CGFloat(min(1.0, rms * 3.0))
+            // Perceptual dBFS mapping (-52 dB floor -> 0.0, -6 dB peak -> 1.0) so normal
+            // desk-distance speech (~-33 dBFS) reads clearly in the green band.
+            let db = rms > 1e-6 ? 20.0 * log10(Double(rms)) : -100.0
+            let level = CGFloat(max(0.0, min(1.0, (db + 52.0) / 46.0)))
             DispatchQueue.main.async { [weak self] in
                 self?.onLevel?(level)
             }
@@ -282,7 +287,11 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         super.makeKeyAndOrderFront(sender)
         refreshPermissions()
         startLiveMicPreviewIfAllowed()
-        contentView?.window?.makeFirstResponder(apiKeyField)
+        if initialState.existingAPIKey.isEmpty {
+            makeFirstResponder(apiKeyField)
+        } else {
+            makeFirstResponder(nil)
+        }
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -422,7 +431,7 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         spellingFixesBox.translatesAutoresizingMaskIntoConstraints = false
         spellingFixesBox.addSubview(spellingFixesScroll)
         NSLayoutConstraint.activate([
-            spellingFixesBox.heightAnchor.constraint(equalToConstant: 76),
+            spellingFixesBox.heightAnchor.constraint(equalToConstant: 88),
             spellingFixesScroll.topAnchor.constraint(equalTo: spellingFixesBox.topAnchor),
             spellingFixesScroll.leadingAnchor.constraint(equalTo: spellingFixesBox.leadingAnchor),
             spellingFixesScroll.trailingAnchor.constraint(equalTo: spellingFixesBox.trailingAnchor),
@@ -504,7 +513,6 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         let saveButton = NSButton(title: AppStrings.Setup.save, target: self, action: #selector(save))
         saveButton.bezelStyle = .rounded
         saveButton.keyEquivalent = "\r"
-        saveButton.bezelColor = .controlAccentColor
         saveButton.setContentHuggingPriority(.required, for: .horizontal)
         self.saveButton = saveButton
 
