@@ -192,10 +192,11 @@ enum TranscriptCleanup {
             removable.contains(index) ? seconds > 0 : hasFewWords(segments[index], voicedSeconds: seconds)
         }
         let voiceUnder = Dictionary(uniqueKeysWithValues: resend)
-        let chosen = runs(of: resend.map(\.0))
-            .sorted { $0.map { voiceUnder[$0] ?? 0 }.reduce(0, +) > $1.map { voiceUnder[$0] ?? 0 }.reduce(0, +) }
-            .prefix(maximumResends)
-            .sorted { $0.lowerBound < $1.lowerBound }
+        func voiceIn(_ run: ClosedRange<Int>) -> Double {
+            run.reduce(0.0) { total, index in total + (voiceUnder[index] ?? 0.0) }
+        }
+        let byVoice = runs(of: resend.map(\.0)).sorted { voiceIn($0) > voiceIn($1) }
+        let chosen = byVoice.prefix(maximumResends).sorted { $0.lowerBound < $1.lowerBound }
         var replaced = false
         for run in chosen {
             let kept = segments.indices.filter { !removed.contains($0) }
