@@ -77,13 +77,13 @@ Do not restore the previous clipboard by default.
 
 ## macOS audio pipeline
 
-The app records 16 kHz mono 16-bit PCM WAV. After stop, it preserves the captured audio and may compress to FLAC when the file is large enough to justify the size/latency tradeoff.
+The app records 16 kHz mono 16-bit PCM WAV (`part-00.wav`, `part-01.wav`, …). Recordings under five minutes upload as a single WAV/FLAC on Stop. Recordings longer than five minutes roll seamlessly into a new WAV part file at each five-minute boundary without stopping the AudioQueue; each finished part is FLAC-compressed and transcribed in the background (with the previous part's last ~200 characters as the Whisper `prompt` and Silero VAD cleanup) while recording continues, so on Stop only the final remainder is left to upload before the parts stitch and auto-paste.
 
 The input AudioQueue is briefly prepared during runtime bootstrap, then stopped while idle so macOS does not show a persistent microphone indicator. Recording start restarts the prepared queue and shows the fixed-height waveform panel immediately in a quiet starting state. When nonzero input is observed, the status dot switches to red (`Recording` + elapsed duration) and the waveform animates live, making waveform movement and the red indicator the speak-now cue for wireless devices that wake slowly. A constant warm input stream was tested and was reliable, but intentionally rejected as the default because it keeps macOS's microphone indicator on while idle.
 
-Normal stop drains a small number of input buffers before finalizing the WAV, then stops idle input again. Cancel paths discard the active session promptly and stop idle input. Full input queue teardown is reserved for app shutdown or device reconfiguration.
+Normal stop drains a small number of input buffers before finalizing the active part WAV, waits for any in-flight rollover compression to finish, then stops idle input again. Cancel paths discard the active session promptly and stop idle input. Full input queue teardown is reserved for app shutdown or device reconfiguration.
 
-Captured leading/trailing speech and interior pauses are preserved because dictation reliability is more important than shaving small uploads. Do not use local speech-boundary trimming; it can clip quiet first/last words. Temp files should be cleaned on success, cancel, and non-retryable cleanup paths. Retryable transcription failures preserve the last audio file so the user can retry without re-recording.
+Captured leading/trailing speech and interior pauses are preserved because dictation reliability is more important than shaving small uploads. Do not use local speech-boundary trimming; it can clip quiet first/last words. Temp files are cleaned on success, cancel, and non-retryable cleanup paths. Retryable transcription failures (and invalid/restricted key errors) preserve completed part transcripts and any failed part audio so Retry or a Settings key update only re-uploads the failed part(s) without re-recording or re-sending already-transcribed parts.
 
 ## Groq transcription request decisions
 

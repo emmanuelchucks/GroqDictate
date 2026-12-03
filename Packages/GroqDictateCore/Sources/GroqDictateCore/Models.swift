@@ -132,3 +132,23 @@ public enum DurationFormatting {
         return String(format: "%d:%02d", minutes, secs)
     }
 }
+
+/// Whisper's prompt: the end of the previous part, so a part that starts
+/// mid-sentence continues it. On real recordings it also halved phantom
+/// "thank you"s (`docs/transcript-cleanup.md`). Groq caps the prompt at
+/// 224 tokens; English runs about four characters a token.
+public enum TranscriptionPrompt {
+    public static let previousTextCharacters = 200
+
+    public static func make(previousText: String?) -> String {
+        previousText.map(Self.tail) ?? ""
+    }
+
+    private static func tail(of text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > previousTextCharacters else { return trimmed }
+        let suffix = trimmed.suffix(previousTextCharacters)
+        guard let space = suffix.firstIndex(of: " ") else { return String(suffix) }
+        return String(suffix[suffix.index(after: space)...])
+    }
+}

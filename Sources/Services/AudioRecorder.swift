@@ -10,6 +10,15 @@ struct AudioDevice {
 }
 
 final class AudioRecorder {
+    struct RecordedPart: Equatable {
+        let index: Int
+        let fileURL: URL
+    }
+
+    static var defaultSegmentDurationSeconds: TimeInterval {
+        let override = UserDefaults.standard.double(forKey: "part-seconds")
+        return override > 0 ? max(10, override) : 5 * 60
+    }
     private struct BufferDiagnostics {
         var totalSamples = 0
         var inputPeak: Float = 0
@@ -77,10 +86,15 @@ final class AudioRecorder {
     private(set) var isRecording = false
     private let _inputGain = OSAllocatedUnfairLock(initialState: Config.DefaultValue.inputGain)
     private let audioPreprocessor: any AudioPreprocessor
+    private let segmentMaxBytes: UInt32
     private let stateLock = NSRecursiveLock()
 
-    init(audioPreprocessor: any AudioPreprocessor = DefaultAudioPreprocessor()) {
+    init(
+        audioPreprocessor: any AudioPreprocessor = DefaultAudioPreprocessor(),
+        segmentDurationSeconds: TimeInterval = AudioRecorder.defaultSegmentDurationSeconds
+    ) {
         self.audioPreprocessor = audioPreprocessor
+        self.segmentMaxBytes = UInt32(max(1.0, segmentDurationSeconds) * Self.sampleRate * 2.0)
     }
 
     deinit {
@@ -100,15 +114,31 @@ final class AudioRecorder {
     private struct RecordingSession {
         let id: UUID
         let directoryURL: URL
+
+        func wavURL(forPart index: Int) -> URL {
+            directoryURL.appendingPathComponent(String(format: "part-%02d.wav", index), isDirectory: false)
+        }
+
+        func flacURL(forPart index: Int) -> URL {
+            directoryURL.appendingPathComponent(String(format: "part-%02d.flac", index), isDirectory: false)
+        }
+    }
+
+    private struct RolledPart {
+        let session: RecordingSession
+        let index: Int
         let wavURL: URL
         let flacURL: URL
+        let group: DispatchGroup
     }
 
     private var audioQueue: AudioQueueRef?
     private var buffers: [AudioQueueBufferRef] = []
     private var fileHandle: FileHandle?
     private var bytesWritten: UInt32 = 0
+    private var currentPartIndex = 0
     private var currentSession: RecordingSession?
+    private var pendingPartPostProcessGroup = DispatchGroup()
     private var queueOwnerRetain: Unmanaged<AudioRecorder>?
     private var preparedDeviceUID: String?
     private var isInputQueueStopping = false
@@ -120,7 +150,7 @@ final class AudioRecorder {
     private var recordingDiagnostics = RecordingDiagnostics()
     private var isStopping = false
     private var stopShouldProcessRecording = true
-    private var stopCompletion: ((URL) -> Void)?
+    private var stopCompletion: ((RecordedPart?) -> Void)?
     private var firstBufferObserved = false
     private var recordingReadyObserved = false
     private var recordingRequestedAt: CFAbsoluteTime?
@@ -128,6 +158,7 @@ final class AudioRecorder {
     private var stopDrainBuffersRemaining = 0
     private var stopDrainCompletionScheduled = false
     private var recordingReadyHandler: (() -> Void)?
+    private var partReadyHandler: ((RecordedPart) -> Void)?
 
     private let sessionRootURL = FileManager.default.temporaryDirectory
         .appendingPathComponent("groqdictate-recordings", isDirectory: true)
@@ -139,6 +170,10 @@ final class AudioRecorder {
 
     func setRecordingReadyHandler(_ handler: (() -> Void)?) {
         stateLock.withLock { recordingReadyHandler = handler }
+    }
+
+    func setPartReadyHandler(_ handler: ((RecordedPart) -> Void)?) {
+        stateLock.withLock { partReadyHandler = handler }
     }
 
     func prepareInput() {
@@ -159,14 +194,17 @@ final class AudioRecorder {
         try prepareInputIfNeeded()
 
         let session = try makeSession()
-        FileManager.default.createFile(atPath: session.wavURL.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: session.wavURL)
+        let firstWavURL = session.wavURL(forPart: 0)
+        FileManager.default.createFile(atPath: firstWavURL.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: firstWavURL)
         let inputWasStopped = stateLock.withLock { isInputQueueIdleStopped }
 
         stateLock.lock()
         currentSession = session
         fileHandle = handle
         bytesWritten = 0
+        currentPartIndex = 0
+        pendingPartPostProcessGroup = DispatchGroup()
         recordingDiagnostics = RecordingDiagnostics()
         isStopping = false
         stopShouldProcessRecording = true
@@ -202,7 +240,7 @@ final class AudioRecorder {
         )
     }
 
-    func stop(processRecording: Bool = true, completion: @escaping (URL) -> Void) {
+    func stop(processRecording: Bool = true, completion: @escaping (RecordedPart?) -> Void) {
         var completeNow = false
 
         stateLock.lock()
@@ -275,6 +313,8 @@ final class AudioRecorder {
         try? fileHandle?.close()
         fileHandle = nil
         bytesWritten = 0
+        currentPartIndex = 0
+        pendingPartPostProcessGroup = DispatchGroup()
         recordingDiagnostics = RecordingDiagnostics()
         sessionToCleanup = currentSession
         currentSession = nil
@@ -356,6 +396,7 @@ final class AudioRecorder {
 
         let processedPCMData = Data(bytes: buffer.pointee.mAudioData, count: byteCount)
         var shouldCompleteStopDrain = false
+        var rolledPart: RolledPart?
         var firstWarmNonzeroElapsedMs: Double?
         var firstLiveBufferElapsedMs: Double?
         var recordingReadyCallback: (() -> Void)?
@@ -377,6 +418,10 @@ final class AudioRecorder {
 
         writePCMDataToCurrentFileLocked(processedPCMData, diagnostics: diagnostics)
 
+        if isRecording && !isStopping && bytesWritten >= segmentMaxBytes {
+            rolledPart = rollOverCurrentPartLocked()
+        }
+
         if isStopping && stopShouldProcessRecording {
             stopDrainBuffersRemaining = max(0, stopDrainBuffersRemaining - 1)
             if stopDrainBuffersRemaining == 0 && !stopDrainCompletionScheduled {
@@ -385,6 +430,10 @@ final class AudioRecorder {
             }
         }
         stateLock.unlock()
+
+        if let rolledPart {
+            postProcessRolledPart(rolledPart)
+        }
 
         recordingReadyCallback?()
         logFirstWarmBufferIfNeeded(firstWarmBufferElapsedMs)
@@ -470,14 +519,84 @@ final class AudioRecorder {
         }
     }
 
-    private func postProcessRecording(for session: RecordingSession, completion: @escaping (URL) -> Void) {
+    private func rollOverCurrentPartLocked() -> RolledPart? {
+        guard let session = currentSession else { return nil }
+        let completedIndex = currentPartIndex
+        let completedWavURL = session.wavURL(forPart: completedIndex)
+        let completedFlacURL = session.flacURL(forPart: completedIndex)
+
+        finalizeWAVHeader()
+        try? fileHandle?.close()
+        fileHandle = nil
+
+        let group = pendingPartPostProcessGroup
+        group.enter()
+
+        let nextIndex = completedIndex + 1
+        currentPartIndex = nextIndex
+        bytesWritten = 0
+
+        let nextWavURL = session.wavURL(forPart: nextIndex)
+        FileManager.default.createFile(atPath: nextWavURL.path, contents: nil)
+        do {
+            let nextHandle = try FileHandle(forWritingTo: nextWavURL)
+            fileHandle = nextHandle
+            writeWAVHeader(dataSize: 0)
+        } catch {
+            AppLog.error("failed to open rollover part \(nextIndex) (\(error.localizedDescription))", category: .audio)
+        }
+
+        return RolledPart(
+            session: session,
+            index: completedIndex,
+            wavURL: completedWavURL,
+            flacURL: completedFlacURL,
+            group: group
+        )
+    }
+
+    private func postProcessRolledPart(_ part: RolledPart) {
+        AppLog.metric(
+            "audio_part_rolled_over",
+            category: .audio,
+            level: .debug,
+            values: ["part_index": String(part.index)]
+        )
+        DispatchQueue.global(qos: .userInitiated).async {
+            self.preserveDiagnosticAudioIfNeeded(session: part.session, sourceURL: part.wavURL, phase: "capture-\(part.index)")
+            let outputURL = self.audioPreprocessor.processRecording(
+                wavURL: part.wavURL,
+                compressedOutputURL: part.flacURL
+            )
+            self.preserveDiagnosticAudioIfNeeded(session: part.session, sourceURL: outputURL, phase: "upload-\(part.index)")
+            DispatchQueue.main.async {
+                let handler: ((RecordedPart) -> Void)? = self.stateLock.withLock {
+                    guard self.currentSession?.id == part.session.id else { return nil }
+                    return self.partReadyHandler
+                }
+                handler?(RecordedPart(index: part.index, fileURL: outputURL))
+                part.group.leave()
+            }
+        }
+    }
+
+    private func postProcessFinalPart(
+        for session: RecordingSession,
+        index: Int,
+        group: DispatchGroup,
+        completion: @escaping (RecordedPart?) -> Void
+    ) {
+        let wavURL = session.wavURL(forPart: index)
+        let flacURL = session.flacURL(forPart: index)
         DispatchQueue.global(qos: .userInitiated).async {
             let outputURL = self.audioPreprocessor.processRecording(
-                wavURL: session.wavURL,
-                compressedOutputURL: session.flacURL
+                wavURL: wavURL,
+                compressedOutputURL: flacURL
             )
-            self.preserveDiagnosticAudioIfNeeded(session: session, sourceURL: outputURL, phase: "upload")
-            DispatchQueue.main.async { completion(outputURL) }
+            self.preserveDiagnosticAudioIfNeeded(session: session, sourceURL: outputURL, phase: "upload-\(index)")
+            group.notify(queue: .main) {
+                completion(RecordedPart(index: index, fileURL: outputURL))
+            }
         }
     }
 
@@ -699,7 +818,10 @@ final class AudioRecorder {
     private func completeStoppedRecording() {
         let session: RecordingSession?
         let shouldProcess: Bool
-        let completion: ((URL) -> Void)?
+        let completion: ((RecordedPart?) -> Void)?
+        let finalPartIndex: Int
+        let finalBytesWritten: UInt32
+        let group: DispatchGroup
 
         stateLock.lock()
         guard let activeSession = currentSession else {
@@ -716,6 +838,10 @@ final class AudioRecorder {
             stateLock.unlock()
             return
         }
+
+        finalPartIndex = currentPartIndex
+        finalBytesWritten = bytesWritten
+        group = pendingPartPostProcessGroup
 
         finalizeWAVHeader()
         try? fileHandle?.close()
@@ -739,17 +865,26 @@ final class AudioRecorder {
         guard let session else { return }
 
         if shouldProcess {
-            preserveDiagnosticAudioIfNeeded(session: session, sourceURL: session.wavURL, phase: "capture")
             stopInputQueueIfIdle(reason: "recording_completed")
+            if finalPartIndex > 0 && finalBytesWritten == 0 {
+                try? FileManager.default.removeItem(at: session.wavURL(forPart: finalPartIndex))
+                if let completion {
+                    group.notify(queue: .main) { completion(nil) }
+                }
+                return
+            }
+            preserveDiagnosticAudioIfNeeded(
+                session: session,
+                sourceURL: session.wavURL(forPart: finalPartIndex),
+                phase: "capture-\(finalPartIndex)"
+            )
+            if let completion {
+                postProcessFinalPart(for: session, index: finalPartIndex, group: group, completion: completion)
+            }
         } else {
             cleanup()
             stopInputQueueIfIdle(reason: "recording_cancelled")
-            DispatchQueue.main.async { completion?(session.wavURL) }
-            return
-        }
-
-        if let completion {
-            postProcessRecording(for: session, completion: completion)
+            DispatchQueue.main.async { completion?(nil) }
         }
     }
 
@@ -890,9 +1025,7 @@ final class AudioRecorder {
 
         return RecordingSession(
             id: id,
-            directoryURL: directoryURL,
-            wavURL: directoryURL.appendingPathComponent(AppConstants.TempFiles.wav, isDirectory: false),
-            flacURL: directoryURL.appendingPathComponent(AppConstants.TempFiles.flac, isDirectory: false)
+            directoryURL: directoryURL
         )
     }
 

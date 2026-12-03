@@ -33,8 +33,8 @@ public struct GroqClient: Sendable {
         }
 
         public static let macOS = Policy(
-            requestTimeout: 12,
-            resourceTimeout: 30,
+            requestTimeout: 20,
+            resourceTimeout: 45,
             maxBytes: 25 * 1024 * 1024,
             maxAttempts: 3,
             maxRateLimitWait: 20,

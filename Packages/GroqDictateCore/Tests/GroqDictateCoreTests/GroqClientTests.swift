@@ -178,13 +178,24 @@ final class GroqClientTests: XCTestCase {
     }
 
     func testPolicies_preservePlatformTimeoutsAndSessionModes() {
-        XCTAssertEqual(GroqClient.Policy.macOS.requestTimeout, 12, accuracy: 0.001)
-        XCTAssertEqual(GroqClient.Policy.macOS.resourceTimeout, 30, accuracy: 0.001)
+        XCTAssertEqual(GroqClient.Policy.macOS.requestTimeout, 20, accuracy: 0.001)
+        XCTAssertEqual(GroqClient.Policy.macOS.resourceTimeout, 45, accuracy: 0.001)
         XCTAssertEqual(GroqClient.Policy.macOS.sessionMode, .ephemeralPerAttempt)
 
         XCTAssertEqual(GroqClient.Policy.iOS.requestTimeout, 45, accuracy: 0.001)
         XCTAssertEqual(GroqClient.Policy.iOS.resourceTimeout, 45, accuracy: 0.001)
         XCTAssertEqual(GroqClient.Policy.iOS.sessionMode, .sharedWithFlushOnTransportError)
+    }
+
+    func testTranscriptionPrompt_keepsWholeWordsFromEndOfLongText() {
+        XCTAssertEqual(TranscriptionPrompt.make(previousText: nil), "")
+        XCTAssertEqual(TranscriptionPrompt.make(previousText: "  hello world  "), "hello world")
+
+        let words = (1...200).map { "word\($0)" }.joined(separator: " ")
+        let prompt = TranscriptionPrompt.make(previousText: words)
+        XCTAssertLessThanOrEqual(prompt.count, TranscriptionPrompt.previousTextCharacters)
+        XCTAssertTrue(prompt.hasSuffix("word200"))
+        XCTAssertTrue(prompt.hasPrefix("word"))
     }
 
     func testDurationFormatting() {

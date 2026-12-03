@@ -12,7 +12,7 @@ Good enough means: fast, boring, zero-friction daily dictation where words don't
 ## Size
 
 - **Users:** 1 daily user (Emmanuel) across 1 Mac mini and 1 iPhone XR (iOS 18, permanently), plus a public GitHub repo for anyone self-building.
-- **Volume:** tens of dictations per day on Mac (10 s–4 min) and multi-minute to 30+ min recordings on iPhone.
+- **Volume:** tens of dictations per day across Mac and iPhone, from 10 s quick replies up to 25+ min line-by-line review sessions.
 - **Implications:** no multi-user backend, no cloud sync service, no plugin marketplace. Clarity, deletion of duplicated or dead code, and direct platform primitives beat speculative abstraction.
 
 ## Principles (in priority order)
@@ -20,7 +20,7 @@ Good enough means: fast, boring, zero-friction daily dictation where words don't
 1. **Reliability and audio safety first.** Never lose captured audio on iPhone; never steal typing focus or lose the clipboard copy on macOS; never discard retained audio on an invalid-key error before the user fixes the key.
 2. **One owner per job, platform before custom code.** Shared Groq API transport, transcript cleanup, Silero VAD, audio clipping/rewrapping, and Keychain access live once in `Packages/GroqDictateCore`. Platform shells own only what is genuinely platform-specific.
 3. **Invalid states are impossible by construction.** One workflow state machine per app; menu items, buttons, and HUD labels derive directly from state rather than parallel flags.
-4. **The person waits least and does least.** Instant local Settings save (no blocking network round-trip on Save); work starts as soon as inputs exist (iOS uploads finished parts while recording continues); permissions surface in Settings only when broken.
+4. **The person waits least and does least.** Instant local Settings save (no blocking network round-trip on Save); work starts as soon as inputs exist (both Mac and iOS roll finished 5-minute parts and upload them while recording continues); permissions surface in Settings only when broken.
 5. **Preserve existing on-device data.** Mac Keychain (`com.groqdictate` / `groq-api-key`, `WhenUnlocked`), iOS Keychain (`com.groqdictate.ios` / `groq-api-key`, `AfterFirstUnlockThisDeviceOnly`), `UserDefaults` keys (`groq-model`, `mic-uid`, `input-gain`, `spelling-fixes`), and on-iPhone recording manifests stay compatible with zero migration or re-onboarding.
 6. **Calm, minimal surfaces.** Fixed-height HUD, steady semantic colors (red recording, blue transcribing, green copied, orange attention/error), zero spinners, zero dead menu items.
 
@@ -33,7 +33,7 @@ Good enough means: fast, boring, zero-friction daily dictation where words don't
 | Voice activity detection | `GroqDictateCore.SpeechCheck` (Silero VAD Core ML, CPU-only, loaded from `Bundle.module`) | Apple SoundAnalysis (GPU-only, fails in iOS background) or loudness thresholds |
 | Audio clipping / ADTS→M4A passthrough rewrap | `GroqDictateCore.AudioClip` (`AVAssetExportSession`) | Duplicated export helpers across targets |
 | API key persistence | `GroqDictateCore.KeychainStore` (parameterized by platform service ID & accessibility) | Separate Mac/iOS Keychain implementations or `kSecUseDataProtectionKeychain` changes |
-| macOS audio capture & device selection | `AudioToolbox` `AudioQueue` (`AudioRecorder.swift`, lossless 16 kHz PCM WAV + Bluetooth wake-up cue) | `AVAudioEngine` (crashes `-10868` with mismatched BlackHole/HFP/A2DP sample rates) or lossy AAC capture |
+| macOS audio capture & device selection | `AudioToolbox` `AudioQueue` (`AudioRecorder.swift`, lossless 16 kHz PCM WAV/FLAC, 5-minute rolling parts + Bluetooth wake-up cue) | `AVAudioEngine` (crashes `-10868` with mismatched BlackHole/HFP/A2DP sample rates) or lossy AAC capture |
 | macOS global hotkeys, focus & auto-paste | `CGEventTap` (`HotkeyMonitor`) + `FocusTracker` + `NSPasteboard` + `CGEvent` Cmd+V | Requiring AX editable-field inspection (`PasteTargetInspector` deleted) |
 | macOS / iOS diagnostics | Mac: `AppLog.swift` (`diagnostics.jsonl`); iOS: `TimingDiagnostics.swift` (`timing.jsonl`) | Forcing two different telemetry schemas into one fake abstraction |
 | iOS crash-safe multi-part capture & recovery | `AudioCaptureService` (raw ADTS AAC) + `SessionStore` actor | `AVAudioRecorder` M4A (loses sample table on kill) |

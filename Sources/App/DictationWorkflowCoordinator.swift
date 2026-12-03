@@ -4,7 +4,23 @@ import Cocoa
 import GroqDictateCore
 
 final class DictationWorkflowCoordinator {
-    typealias TranscribeAudio = @Sendable (URL, Config) async throws -> GroqTranscript
+    typealias TranscribeAudio = @Sendable (URL, Config, String) async throws -> GroqTranscript
+
+    struct SessionPart: Equatable {
+        let index: Int
+        let audioURL: URL
+        var cleanedText: String?
+        var rawText: String?
+        var failedError: GroqError?
+
+        var isPending: Bool {
+            cleanedText == nil && failedError == nil
+        }
+
+        var isCompleted: Bool {
+            cleanedText != nil
+        }
+    }
     struct PostEventDeniedHandling: Equatable {
         let shouldReactivateTargetOnDismiss: Bool
         let noticeMessage: String
@@ -69,6 +85,9 @@ final class DictationWorkflowCoordinator {
     private let transcribeAudio: TranscribeAudio
     private let permissionService: PermissionService
     private let loadConfig: () -> Config?
+    private let loadSpellingFixes: () -> String
+    private let writeClipboard: (String) -> Bool
+    private let postPasteShortcut: () -> Void
     private let openMicrophoneSettings: () -> Void
     private let showSettings: () -> Void
     private let ui: UI
@@ -80,7 +99,9 @@ final class DictationWorkflowCoordinator {
 
     private var hasRequestedPostEventAccess = false
     private var shownPermissionGuidanceActions = Set<PermissionService.GuidanceAction>()
-    private var lastAudioFileURL: URL?
+    private(set) var sessionParts: [SessionPart] = []
+    private var recordingFinished = false
+    private var backgroundUploadsPausedForLiveRecording = false
     private var pendingRetryAfterSettingsSave = false
     /// Groq's text for the last dictation when cleanup removed something.
     private(set) var lastOriginalTranscript: String?
@@ -96,6 +117,9 @@ final class DictationWorkflowCoordinator {
         transcribeAudio: @escaping TranscribeAudio = DictationWorkflowCoordinator.makeDefaultTranscriber(),
         permissionService: PermissionService = .shared,
         loadConfig: @escaping () -> Config?,
+        loadSpellingFixes: @escaping () -> String = Config.loadSpellingFixes,
+        writeClipboard: @escaping (String) -> Bool = DictationWorkflowCoordinator.defaultWriteToClipboard,
+        postPasteShortcut: (() -> Void)? = nil,
         openMicrophoneSettings: @escaping () -> Void,
         showSettings: @escaping () -> Void,
         ui: UI,
@@ -108,6 +132,9 @@ final class DictationWorkflowCoordinator {
         self.transcribeAudio = transcribeAudio
         self.permissionService = permissionService
         self.loadConfig = loadConfig
+        self.loadSpellingFixes = loadSpellingFixes
+        self.writeClipboard = writeClipboard
+        self.postPasteShortcut = postPasteShortcut ?? Self.defaultSimulatePaste
         self.openMicrophoneSettings = openMicrophoneSettings
         self.showSettings = showSettings
         self.ui = ui
@@ -115,11 +142,12 @@ final class DictationWorkflowCoordinator {
     }
 
     static func makeDefaultTranscriber(client: GroqClient = GroqClient(policy: .macOS)) -> TranscribeAudio {
-        { fileURL, config in
+        { fileURL, config, prompt in
             try await client.transcribe(
                 fileURL: fileURL,
                 apiKey: config.apiKey,
                 model: config.model,
+                prompt: prompt,
                 onEvent: { event in
                     switch event {
                     case .attemptStarted(let requestID, let attempt):
@@ -253,15 +281,16 @@ final class DictationWorkflowCoordinator {
     func retryAfterSettingsSaveIfNeeded() -> Bool {
         guard pendingRetryAfterSettingsSave else { return false }
         pendingRetryAfterSettingsSave = false
-        guard state == .idle,
-              let fileURL = lastAudioFileURL,
-              FileManager.default.fileExists(atPath: fileURL.path)
-        else {
+        guard state == .idle, hasRetainedRetryableAudio else {
             return false
         }
         AppLog.audit("auto-retrying retained audio after settings save", category: .network, metadata: workflowMetadata(includeTargetApp: true))
         retryTranscription()
         return true
+    }
+
+    private var hasRetainedRetryableAudio: Bool {
+        sessionParts.contains { !$0.isCompleted && FileManager.default.fileExists(atPath: $0.audioURL.path) }
     }
 
     private func startRecording(triggerSource: String = "unknown") {
@@ -275,6 +304,12 @@ final class DictationWorkflowCoordinator {
 
         dictationTargetApp = focusTracker.currentExternalApp()
         beginWorkflow(triggerSource: triggerSource)
+        sessionParts = []
+        recordingFinished = false
+        backgroundUploadsPausedForLiveRecording = false
+        currentTranscriptionTask?.cancel()
+        currentTranscriptionTask = nil
+
         AppLog.audit(
             "recording requested",
             category: .audio,
@@ -291,6 +326,9 @@ final class DictationWorkflowCoordinator {
                 self.ui.showRecording(self.recorder)
             }
         }
+        recorder.setPartReadyHandler { [weak self] part in
+            self?.handleRolledPartReady(part, workflowID: workflowID)
+        }
 
         do {
             try recorder.start()
@@ -298,6 +336,7 @@ final class DictationWorkflowCoordinator {
             ui.showStartingMic(recorder)
         } catch {
             recorder.setRecordingReadyHandler(nil)
+            recorder.setPartReadyHandler(nil)
             recorder.cleanup()
             completeWorkflowIfNeeded(outcome: "recording_start_failed", reason: "recorder start failed")
             AppLog.error("failed to start recording (\(error.localizedDescription))", category: .audio)
@@ -308,88 +347,284 @@ final class DictationWorkflowCoordinator {
     private func stopAndTranscribe() {
         guard case .recording = state else { return }
 
+        let workflowID = currentWorkflowID
         recorder.setRecordingReadyHandler(nil)
         transition(to: .processing, reason: "recording stopped, preparing transcription")
         ui.showProcessing()
 
-        recorder.stop { [weak self] fileURL in
+        recorder.stop { [weak self] finalPart in
             guard let self else { return }
-            guard Self.shouldHandleRecorderStopCallback(for: self.state) else {
+            guard self.currentWorkflowID == workflowID, Self.shouldHandleRecorderStopCallback(for: self.state) else {
                 AppLog.debug("ignoring late recorder stop callback after state reset", category: .audio)
                 return
             }
+            self.recorder.setPartReadyHandler(nil)
             AppLog.debug("audio capture ready", category: .audio)
-            self.lastAudioFileURL = fileURL
-
-            guard let config = self.loadConfig() else {
-                self.showError(kind: .invalidKey, message: AppStrings.Errors.invalidKey, action: .settings)
-                return
-            }
-
-            self.transcribe(fileURL: fileURL, config: config)
+            self.handleFinalPartOnStop(finalPart)
         }
     }
 
-    private func transcribe(fileURL: URL, config: Config) {
-        let workflowID = currentWorkflowID
-        let transcribeAudio = self.transcribeAudio
-        AppLog.audit(
-            "transcription started model=\(config.model)",
-            category: .network,
-            metadata: workflowMetadata(["model": config.model], includeTargetApp: true)
-        )
+    /// Testable entry point: begins a synthetic recording workflow without
+    /// touching audio hardware so multi-part orchestration can be unit tested.
+    func beginSimulatedRecordingForTesting() {
+        pendingRetryAfterSettingsSave = false
+        beginWorkflow(triggerSource: "test")
+        sessionParts = []
+        recordingFinished = false
+        backgroundUploadsPausedForLiveRecording = false
         currentTranscriptionTask?.cancel()
+        currentTranscriptionTask = nil
+        transition(to: .recording, reason: "test recording started")
+    }
+
+    /// Testable entry point for delivering a rolled-over 5-minute part.
+    func receiveRolledPartForTesting(_ part: AudioRecorder.RecordedPart) {
+        handleRolledPartReady(part, workflowID: currentWorkflowID)
+    }
+
+    /// Testable entry point for finishing recording with the trailing part.
+    func finishSimulatedRecordingForTesting(finalPart: AudioRecorder.RecordedPart?) {
+        guard case .recording = state else { return }
+        transition(to: .processing, reason: "test recording stopped")
+        ui.showProcessing()
+        handleFinalPartOnStop(finalPart)
+    }
+
+    private func handleRolledPartReady(_ part: AudioRecorder.RecordedPart, workflowID: String?) {
+        guard currentWorkflowID == workflowID, (state == .recording || state == .processing) else {
+            AppLog.debug("ignoring rolled part after state reset", category: .audio)
+            return
+        }
+        insertSessionPart(part)
+        AppLog.metric(
+            "mac_part_queued",
+            category: .network,
+            level: .debug,
+            values: [
+                "during_recording": state == .recording ? "true" : "false",
+                "part_index": String(part.index),
+                "total_parts": String(sessionParts.count)
+            ]
+        )
+        if !backgroundUploadsPausedForLiveRecording {
+            drainPendingPartsIfNeeded()
+        }
+    }
+
+    private func handleFinalPartOnStop(_ finalPart: AudioRecorder.RecordedPart?) {
+        if let finalPart {
+            insertSessionPart(finalPart)
+        }
+        recordingFinished = true
+        backgroundUploadsPausedForLiveRecording = false
+
+        // Any part that failed transiently while recording gets a fresh try at Stop.
+        for index in sessionParts.indices where sessionParts[index].failedError != nil {
+            sessionParts[index].failedError = nil
+        }
+
+        guard loadConfig() != nil else {
+            showError(kind: .invalidKey, message: AppStrings.Errors.invalidKey, action: .settings)
+            return
+        }
+
+        drainPendingPartsIfNeeded()
+    }
+
+    private func insertSessionPart(_ part: AudioRecorder.RecordedPart) {
+        guard !sessionParts.contains(where: { $0.index == part.index }) else { return }
+        sessionParts.append(SessionPart(index: part.index, audioURL: part.fileURL))
+        sessionParts.sort { $0.index < $1.index }
+    }
+
+    private func drainPendingPartsIfNeeded() {
+        guard currentTranscriptionTask == nil else { return }
+        let workflowID = currentWorkflowID
         currentTranscriptionTask = Task { @MainActor [weak self] in
+            await self?.runTranscriptionLoop(workflowID: workflowID)
+        }
+    }
+
+    @MainActor
+    private func runTranscriptionLoop(workflowID: String?) async {
+        let transcribeAudio = self.transcribeAudio
+
+        while !Task.isCancelled {
+            guard currentWorkflowID == workflowID, (state == .recording || state == .processing) else {
+                return
+            }
+            guard let partIdx = sessionParts.indices.first(where: { sessionParts[$0].isPending }) else {
+                break
+            }
+            if state == .recording && backgroundUploadsPausedForLiveRecording {
+                break
+            }
+            guard let config = loadConfig() else {
+                if recordingFinished {
+                    currentTranscriptionTask = nil
+                    showError(kind: .invalidKey, message: AppStrings.Errors.invalidKey, action: .settings)
+                    return
+                }
+                backgroundUploadsPausedForLiveRecording = true
+                break
+            }
+
+            let part = sessionParts[partIdx]
+            let previousText = sessionParts[0..<partIdx]
+                .reversed()
+                .compactMap(\.cleanedText)
+                .first { !$0.isEmpty }
+            let prompt = TranscriptionPrompt.make(previousText: previousText)
+
+            AppLog.audit(
+                "transcription started model=\(config.model) part=\(part.index)",
+                category: .network,
+                metadata: workflowMetadata(["model": config.model, "part_index": String(part.index)], includeTargetApp: true)
+            )
+
             do {
-                let transcript = try await transcribeAudio(fileURL, config)
-                guard let self,
-                      !Task.isCancelled,
-                      self.currentWorkflowID == workflowID,
-                      Self.shouldHandleTranscriptionCallback(for: self.state)
+                let transcript = try await transcribeAudio(part.audioURL, config, prompt)
+                guard !Task.isCancelled,
+                      currentWorkflowID == workflowID,
+                      (state == .recording || state == .processing)
                 else {
                     AppLog.debug("ignoring late transcription callback after state reset", category: .network)
                     return
                 }
                 AppLog.audit(
-                    "transcription succeeded chars=\(transcript.text.count)",
+                    "transcription succeeded part=\(part.index) chars=\(transcript.text.count)",
                     category: .network,
-                    metadata: self.workflowMetadata(["transcription_chars": String(transcript.text.count)], includeTargetApp: true)
+                    metadata: workflowMetadata(
+                        ["part_index": String(part.index), "transcription_chars": String(transcript.text.count)],
+                        includeTargetApp: true
+                    )
                 )
-                await self.finishTranscription(transcript, audioURL: fileURL, config: config, workflowID: workflowID)
+
+                let cleaned = await TranscriptCleanup.cleaned(
+                    transcript,
+                    prompt: prompt,
+                    voicedSeconds: { ranges in await SpeechCheck.voicedSeconds(in: ranges, fileURL: part.audioURL) },
+                    retranscribe: { range in
+                        guard let clip = await AudioClip.m4a(from: part.audioURL, range: range) else { return nil }
+                        defer { try? FileManager.default.removeItem(at: clip) }
+                        return try? await transcribeAudio(clip, config, "").text
+                    }
+                )
+                guard !Task.isCancelled,
+                      currentWorkflowID == workflowID,
+                      (state == .recording || state == .processing)
+                else {
+                    AppLog.debug("ignoring transcript cleanup after state reset", category: .network)
+                    return
+                }
+
+                AppLog.metric(
+                    "transcript_cleanup",
+                    category: .network,
+                    level: .debug,
+                    values: [
+                        "candidates": String(TranscriptCleanup.candidates(in: transcript.segments, prompt: prompt).count),
+                        "changed": String(cleaned != transcript.text),
+                        "part_index": String(part.index)
+                    ]
+                )
+                if let currentIdx = sessionParts.firstIndex(where: { $0.index == part.index }) {
+                    sessionParts[currentIdx].cleanedText = cleaned
+                    sessionParts[currentIdx].rawText = transcript.text
+                    sessionParts[currentIdx].failedError = nil
+                }
             } catch is CancellationError {
                 return
             } catch {
-                guard let self,
-                      !Task.isCancelled,
-                      self.currentWorkflowID == workflowID,
-                      Self.shouldHandleTranscriptionCallback(for: self.state)
+                guard !Task.isCancelled,
+                      currentWorkflowID == workflowID,
+                      (state == .recording || state == .processing)
                 else {
-                    AppLog.debug("ignoring late transcription callback after state reset", category: .network)
+                    AppLog.debug("ignoring late transcription error after state reset", category: .network)
                     return
                 }
-                self.currentTranscriptionTask = nil
                 let groqError = (error as? GroqError) ?? .other(error.localizedDescription)
                 AppLog.audit(
-                    "transcription failed kind=\(groqError.diagnosticCode)",
+                    "transcription failed part=\(part.index) kind=\(groqError.diagnosticCode)",
                     category: .network,
-                    metadata: self.workflowMetadata(["error_kind": groqError.diagnosticCode], includeTargetApp: true)
+                    metadata: workflowMetadata(
+                        ["error_kind": groqError.diagnosticCode, "part_index": String(part.index)],
+                        includeTargetApp: true
+                    )
                 )
                 if let detail = groqError.diagnosticSummary, !detail.isEmpty {
                     AppLog.debug(
-                        "transcription failed kind=\(groqError.diagnosticCode) detail=\(detail)",
+                        "transcription failed part=\(part.index) kind=\(groqError.diagnosticCode) detail=\(detail)",
                         category: .network
                     )
-                } else {
-                    AppLog.debug("transcription failed kind=\(groqError.diagnosticCode)", category: .network)
                 }
-                self.showTranscriptionError(groqError)
+                if let currentIdx = sessionParts.firstIndex(where: { $0.index == part.index }) {
+                    sessionParts[currentIdx].failedError = groqError
+                }
+
+                if state == .recording {
+                    switch groqError {
+                    case .rateLimited, .invalidKey, .accountRestricted:
+                        backgroundUploadsPausedForLiveRecording = true
+                    default:
+                        break
+                    }
+                    break
+                } else {
+                    break
+                }
             }
         }
+
+        guard !Task.isCancelled, currentWorkflowID == workflowID else { return }
+        currentTranscriptionTask = nil
+
+        guard recordingFinished, state == .processing else { return }
+
+        if let firstFailure = sessionParts.compactMap(\.failedError).first {
+            showTranscriptionError(firstFailure)
+            return
+        }
+
+        if sessionParts.contains(where: { $0.isPending }) {
+            drainPendingPartsIfNeeded()
+            return
+        }
+
+        let assembled = sessionParts
+            .compactMap(\.cleanedText)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+
+        let hadRemoval = sessionParts.contains { $0.rawText != nil && $0.rawText != $0.cleanedText }
+        if hadRemoval {
+            lastOriginalTranscript = sessionParts
+                .compactMap { $0.rawText ?? $0.cleanedText }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+        } else {
+            lastOriginalTranscript = nil
+        }
+
+        guard !assembled.isEmpty else {
+            // Keep audio on disk so Retry can resend it.
+            for index in sessionParts.indices {
+                sessionParts[index].cleanedText = nil
+                sessionParts[index].rawText = nil
+            }
+            showTranscriptionError(.emptyTranscription)
+            return
+        }
+
+        recorder.cleanup()
+        sessionParts = []
+        recordingFinished = false
+        pasteText(SpellingFixes(loadSpellingFixes()).apply(to: assembled))
     }
 
     private func retryTranscription() {
-        guard let fileURL = lastAudioFileURL, FileManager.default.fileExists(atPath: fileURL.path) else {
-            AppLog.debug("retry requested but no last audio file; starting new recording", category: .network)
+        guard hasRetainedRetryableAudio else {
+            AppLog.debug("retry requested but no retained audio files; starting new recording", category: .network)
             completeWorkflowIfNeeded(outcome: "retry_without_audio", reason: "retry requested without retained audio")
             transition(to: .idle, reason: "retry fallback to new recording")
             ui.dismissPanel()
@@ -399,14 +634,24 @@ final class DictationWorkflowCoordinator {
 
         AppLog.audit("retrying transcription", category: .network, metadata: workflowMetadata(includeTargetApp: true))
 
-        guard let config = loadConfig() else {
+        guard loadConfig() != nil else {
             showError(kind: .invalidKey, message: AppStrings.Errors.invalidKey, action: .settings)
             return
         }
 
+        if currentWorkflowID == nil {
+            beginWorkflow(triggerSource: "retry")
+        }
+
+        for index in sessionParts.indices where !sessionParts[index].isCompleted {
+            sessionParts[index].failedError = nil
+        }
+        recordingFinished = true
+        backgroundUploadsPausedForLiveRecording = false
+
         transition(to: .processing, reason: "retry transcription")
         ui.showProcessing()
-        transcribe(fileURL: fileURL, config: config)
+        drainPendingPartsIfNeeded()
     }
 
     private func cancel() {
@@ -418,6 +663,7 @@ final class DictationWorkflowCoordinator {
         if case .recording = state {
             AppLog.audit("recording stop issued process_recording=false", category: .audio, metadata: workflowMetadata())
             recorder.setRecordingReadyHandler(nil)
+            recorder.setPartReadyHandler(nil)
             recorder.stop(processRecording: false) { _ in }
         }
         if currentTranscriptionTask != nil {
@@ -474,7 +720,7 @@ final class DictationWorkflowCoordinator {
             resetToIdle(reason: "too-large error action", reactivateTarget: false)
             startRecording()
         case .invalidKey, .restrictedAccount:
-            pendingRetryAfterSettingsSave = lastAudioFileURL != nil
+            pendingRetryAfterSettingsSave = hasRetainedRetryableAudio
             ui.dismissPanel()
             transition(to: .idle, reason: "open settings from error action")
             completeWorkflowIfNeeded(outcome: "error_action_open_settings", reason: "open settings from error action")
@@ -496,8 +742,11 @@ final class DictationWorkflowCoordinator {
             metadata: workflowMetadata(includeTargetApp: true)
         )
         recorder.setRecordingReadyHandler(nil)
+        recorder.setPartReadyHandler(nil)
         recorder.cleanup()
-        lastAudioFileURL = nil
+        sessionParts = []
+        recordingFinished = false
+        backgroundUploadsPausedForLiveRecording = false
         pendingRetryAfterSettingsSave = false
         currentTranscriptionTask?.cancel()
         currentTranscriptionTask = nil
@@ -511,55 +760,8 @@ final class DictationWorkflowCoordinator {
         completeWorkflowIfNeeded(outcome: "reset_to_idle", reason: reason)
     }
 
-    /// Removes phantom phrases Whisper wrote over silence, checking the WAV
-    /// before it is deleted, then applies the user's spelling fixes.
-    @MainActor
-    private func finishTranscription(
-        _ transcript: GroqTranscript,
-        audioURL: URL,
-        config: Config,
-        workflowID: String?
-    ) async {
-        let transcribeAudio = self.transcribeAudio
-        let cleaned = await TranscriptCleanup.cleaned(
-            transcript,
-            voicedSeconds: { ranges in await SpeechCheck.voicedSeconds(in: ranges, fileURL: audioURL) },
-            retranscribe: { range in
-                guard let clip = await AudioClip.m4a(from: audioURL, range: range) else { return nil }
-                defer { try? FileManager.default.removeItem(at: clip) }
-                return try? await transcribeAudio(clip, config).text
-            }
-        )
-        guard !Task.isCancelled,
-              self.currentWorkflowID == workflowID,
-              Self.shouldHandleTranscriptionCallback(for: self.state)
-        else {
-            AppLog.debug("ignoring transcript cleanup after state reset", category: .network)
-            return
-        }
-        self.currentTranscriptionTask = nil
-        AppLog.metric(
-            "transcript_cleanup",
-            category: .network,
-            level: .debug,
-            values: [
-                "candidates": String(TranscriptCleanup.candidates(in: transcript.segments).count),
-                "changed": String(cleaned != transcript.text)
-            ]
-        )
-        self.lastOriginalTranscript = cleaned == transcript.text ? nil : transcript.text
-        // Like an empty answer from Groq: the WAV stays so Retry can resend it.
-        guard !cleaned.isEmpty else {
-            self.showTranscriptionError(.emptyTranscription)
-            return
-        }
-        self.recorder.cleanup()
-        self.lastAudioFileURL = nil
-        self.pasteText(SpellingFixes(Config.loadSpellingFixes()).apply(to: cleaned))
-    }
-
     private func pasteText(_ text: String) {
-        let clipboardWriteSucceeded = writeToClipboard(text)
+        let clipboardWriteSucceeded = writeClipboard(text)
 
         AppLog.metric(
             "paste_path",
@@ -587,7 +789,7 @@ final class DictationWorkflowCoordinator {
         }
     }
 
-    private func writeToClipboard(_ text: String) -> Bool {
+    static func defaultWriteToClipboard(_ text: String) -> Bool {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         return pasteboard.setString(text, forType: .string)
@@ -709,7 +911,7 @@ final class DictationWorkflowCoordinator {
         case .autoPaste:
             AppLog.audit("auto-paste execution proceeding", category: .app, metadata: workflowMetadata(includeTargetApp: true))
             transition(to: .idle, reason: "transcription pasted")
-            simulatePaste()
+            postPasteShortcut()
             completeWorkflowIfNeeded(outcome: "auto_paste", reason: "simulated paste posted")
         case .clipboardOnly:
             AppLog.event("post-event access unavailable; keeping transcription in clipboard", category: .app)
@@ -765,7 +967,7 @@ final class DictationWorkflowCoordinator {
         recorder.selectedDeviceUID = config.micUID
     }
 
-    private func simulatePaste() {
+    private static func defaultSimulatePaste() {
         let eventSource = CGEventSource(stateID: .combinedSessionState)
         eventSource?.setLocalEventsFilterDuringSuppressionState(
             [.permitLocalMouseEvents, .permitSystemDefinedEvents],
@@ -777,8 +979,7 @@ final class DictationWorkflowCoordinator {
         let keyUp = CGEvent(keyboardEventSource: eventSource, virtualKey: vKey, keyDown: false)
         AppLog.audit(
             "simulated paste posting key_events_created=\((keyDown != nil && keyUp != nil) ? "true" : "false")",
-            category: .app,
-            metadata: workflowMetadata(includeTargetApp: true)
+            category: .app
         )
         keyDown?.flags = .maskCommand
         keyUp?.flags = .maskCommand

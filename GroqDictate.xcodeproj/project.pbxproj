@@ -20,6 +20,7 @@
 		1FCFA4256CA87DDA041DD3E0 /* GroqDictateCore in Frameworks */ = {isa = PBXBuildFile; productRef = C5620B1CDBC39407016F4734 /* GroqDictateCore */; };
 		27D916FCF172DA40533592EB /* AppLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECA808B7D1F99932D7A1D06E /* AppLog.swift */; };
 		2ADAD5DE8727BF9163BC6564 /* AppShellCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4F60C497C657F4F15DF5E95 /* AppShellCoordinatorTests.swift */; };
+		2F297075E3A42D9039C7AE0C /* DictationMultiPartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7AAAF945FBB1EF24B0DD17E /* DictationMultiPartTests.swift */; };
 		35308FA56C73651DE8138848 /* HotkeyMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 985FE6CA57E573D06BA367F7 /* HotkeyMonitor.swift */; };
 		357F4C8C5ABD79538626EE95 /* UploadMetricsDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52836046DE6233BAC2C6C2CC /* UploadMetricsDelegate.swift */; };
 		3650FAB8442957390F8FF04F /* IOSAppStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2A140DEAD9739D021979305 /* IOSAppStrings.swift */; };
@@ -117,6 +118,7 @@
 		BD3423C60FAF9E052C7014FE /* AudioCaptureService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCaptureService.swift; sourceTree = "<group>"; };
 		BDABBC1604B721663C1A3F36 /* GroqDictateCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = GroqDictateCore; path = Packages/GroqDictateCore; sourceTree = SOURCE_ROOT; };
 		C4F60C497C657F4F15DF5E95 /* AppShellCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppShellCoordinatorTests.swift; sourceTree = "<group>"; };
+		C7AAAF945FBB1EF24B0DD17E /* DictationMultiPartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationMultiPartTests.swift; sourceTree = "<group>"; };
 		C9286240350B9E8ECB173F1B /* AppBootstrapCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBootstrapCoordinator.swift; sourceTree = "<group>"; };
 		CAF7B40CFCD2B13520A546E6 /* GroqDictateIOSTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = GroqDictateIOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		CE28824FD1911A5B8CDC11D2 /* AudioPreprocessorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPreprocessorTests.swift; sourceTree = "<group>"; };
@@ -310,6 +312,7 @@
 				E48EE166C5CF5EDF1195966F /* AppDelegateLogicTests.swift */,
 				C4F60C497C657F4F15DF5E95 /* AppShellCoordinatorTests.swift */,
 				CE28824FD1911A5B8CDC11D2 /* AudioPreprocessorTests.swift */,
+				C7AAAF945FBB1EF24B0DD17E /* DictationMultiPartTests.swift */,
 				748C1BBDA2F2194FEBF01EFC /* HotkeyMonitorTests.swift */,
 				F8C422C69F0D709C6F1DD5DC /* PermissionServiceGuidanceMappingTests.swift */,
 				57F580D523290A401E280B89 /* SetupConfigurationControllerTests.swift */,
@@ -504,6 +507,7 @@
 				BF63497E51CAF4AEB04329FC /* AppDelegateLogicTests.swift in Sources */,
 				2ADAD5DE8727BF9163BC6564 /* AppShellCoordinatorTests.swift in Sources */,
 				D160096DFAA27F0D95592322 /* AudioPreprocessorTests.swift in Sources */,
+				2F297075E3A42D9039C7AE0C /* DictationMultiPartTests.swift in Sources */,
 				3694D105AD5300E6C64ECCDB /* HotkeyMonitorTests.swift in Sources */,
 				FD717EB1EA2E36CB09903537 /* PermissionServiceGuidanceMappingTests.swift in Sources */,
 				B5A43420E0E57A9F1BA3E4A8 /* SetupConfigurationControllerTests.swift in Sources */,
