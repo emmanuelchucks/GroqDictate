@@ -261,6 +261,8 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         )
         title = AppStrings.Setup.title
         isReleasedWhenClosed = false
+        level = .floating
+        collectionBehavior = [.moveToActiveSpace]
         delegate = self
         buildUI()
         refreshPermissions()
@@ -284,6 +286,7 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
     }
 
     override func makeKeyAndOrderFront(_ sender: Any?) {
+        level = .floating
         super.makeKeyAndOrderFront(sender)
         refreshPermissions()
         startLiveMicPreviewIfAllowed()
@@ -300,6 +303,7 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        level = .floating
         refreshPermissions()
     }
 
@@ -431,7 +435,7 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         spellingFixesBox.translatesAutoresizingMaskIntoConstraints = false
         spellingFixesBox.addSubview(spellingFixesScroll)
         NSLayoutConstraint.activate([
-            spellingFixesBox.heightAnchor.constraint(equalToConstant: 88),
+            spellingFixesBox.heightAnchor.constraint(equalToConstant: 82),
             spellingFixesScroll.topAnchor.constraint(equalTo: spellingFixesBox.topAnchor),
             spellingFixesScroll.leadingAnchor.constraint(equalTo: spellingFixesBox.leadingAnchor),
             spellingFixesScroll.trailingAnchor.constraint(equalTo: spellingFixesBox.trailingAnchor),
@@ -717,25 +721,33 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
                 }
             }
         } else {
-            NSWorkspace.shared.open(AppConstants.URLs.microphonePrivacySettings)
+            openExternalURL(AppConstants.URLs.microphonePrivacySettings)
         }
     }
 
     @objc private func openAccessibilityPrivacyTapped() {
-        NSWorkspace.shared.open(AppConstants.URLs.accessibilityPrivacySettings)
+        openExternalURL(AppConstants.URLs.accessibilityPrivacySettings)
     }
 
     @objc private func openInputMonitoringPrivacyTapped() {
-        NSWorkspace.shared.open(AppConstants.URLs.inputMonitoringPrivacySettings)
+        openExternalURL(AppConstants.URLs.inputMonitoringPrivacySettings)
     }
 
     @objc private func openDiagnosticsTapped() {
         let journal = AppConstants.Diagnostics.journalFile
+        let directory = AppConstants.Diagnostics.diagnosticsDirectory
+        level = .normal
         if FileManager.default.fileExists(atPath: journal.path) {
-            NSWorkspace.shared.open(journal)
+            NSWorkspace.shared.activateFileViewerSelecting([journal])
         } else {
-            NSWorkspace.shared.open(AppConstants.Diagnostics.diagnosticsDirectory)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(directory)
         }
+    }
+
+    private func openExternalURL(_ url: URL) {
+        level = .normal
+        NSWorkspace.shared.open(url)
     }
 
     @objc private func save() {
