@@ -86,11 +86,10 @@ Run these against a Debug or release-candidate build when the touched area warra
 2. Confirm the API key field is focused immediately when no key is saved (and unfocused when a key is already configured).
 3. Change model, microphone, or gain; save; reopen Settings; confirm values persist.
 4. Close Settings with the window close button after unsaved edits; confirm previous values remain unchanged.
-5. If API/model validation changed, verify:
+5. Verify local key validation on Save (no network round trip):
    - empty key is blocked;
    - non-`gsk_` key is blocked;
-   - known invalid remote key shows an actionable error when network is available;
-   - offline/unreachable validation still allows a locally valid `gsk_` key to save.
+   - a valid-format `gsk_` key saves immediately; if Groq later rejects it during transcription, the captured WAV stays intact and auto-retries when Settings saves a corrected key.
 
 ### Permission and degraded-mode paths
 

@@ -1,3 +1,4 @@
+import GroqDictateCore
 import SwiftUI
 
 struct ContentView: View {
@@ -272,13 +273,6 @@ extension Color {
 
 extension TimeInterval {
     var formattedDuration: String {
-        let value = max(0, Int(self))
-        let hours = value / 3600
-        let minutes = (value % 3600) / 60
-        let seconds = value % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
-        }
-        return String(format: "%d:%02d", minutes, seconds)
+        DurationFormatting.format(self)
     }
 }

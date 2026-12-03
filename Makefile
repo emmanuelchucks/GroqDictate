@@ -49,7 +49,7 @@ INSTALL ?= 0
 DEBUG_PERSIST ?= 0
 TEST_ONLY ?=
 
-.PHONY: help doctor clean reset generate verify-generated-project validate dev install run test ios-build release
+.PHONY: help doctor clean reset generate verify-generated-project core-test validate dev install run test ios-build release
 
 help:
 	@echo "GroqDictate pipeline (simplified)"
@@ -57,7 +57,8 @@ help:
 	@echo "Core commands:"
 	@echo "  make generate               Regenerate $(PROJECT) from project.yml"
 	@echo "  make verify-generated-project  Ensure committed $(PROJECT) matches project.yml"
-	@echo "  make test                   Run signed local Debug tests"
+	@echo "  make core-test              Run GroqDictateCore SwiftPM tests"
+	@echo "  make test                   Run GroqDictateCore tests and signed local Debug tests"
 	@echo "  make validate               Run unsigned automation validation"
 	@echo "  make dev                    Build Debug, verify team $(DEVELOPMENT_TEAM), install to /Applications, run"
 	@echo "  make install                Build signed Release (team $(DEVELOPMENT_TEAM)), verify TCC team, install to /Applications, run"
@@ -115,9 +116,15 @@ verify-generated-project:
 	}; \
 	echo "✅ Generated project matches project.yml"
 
+core-test:
+	@set -euo pipefail; \
+	swift test --package-path Packages/GroqDictateCore; \
+	echo "✅ GroqDictateCore tests complete"
+
 validate:
 	@set -euo pipefail; \
 	$(MAKE) --no-print-directory verify-generated-project; \
+	$(MAKE) --no-print-directory core-test; \
 	rm -rf "$(VALIDATE_RESULT_DIR)"; \
 	mkdir -p "$(VALIDATE_RESULT_DIR)"; \
 	xcodebuild \
@@ -156,6 +163,9 @@ ios-build:
 test:
 	@set -euo pipefail; \
 	$(MAKE) --no-print-directory verify-generated-project; \
+	if [ -z "$(TEST_ONLY)" ]; then \
+		$(MAKE) --no-print-directory core-test; \
+	fi; \
 	rm -rf "$(LOCAL_TEST_RESULT_DIR)"; \
 	mkdir -p "$(LOCAL_TEST_RESULT_DIR)"; \
 	test_filter_args=""; \

@@ -1,3 +1,4 @@
+import GroqDictateCore
 import XCTest
 @testable import GroqDictateIOS
 
@@ -21,8 +22,10 @@ final class RecordingLifecycleAndPromptTests: XCTestCase {
     }
 
     func testMultipartBodyIncludesPromptExactlyOnce() throws {
-        let body = GroqIOSClient.makeMultipartBody(
+        let body = GroqClient.makeMultipartBody(
             fileData: Data("audio".utf8),
+            filename: "audio.m4a",
+            mimeType: "audio/mp4",
             model: "whisper-large-v3",
             prompt: "so we ship it.",
             boundary: "TestBoundary"
@@ -31,12 +34,14 @@ final class RecordingLifecycleAndPromptTests: XCTestCase {
 
         XCTAssertEqual(text.components(separatedBy: "name=\"prompt\"").count - 1, 1)
         XCTAssertTrue(text.contains("\r\n\r\nso we ship it.\r\n"))
-        XCTAssertTrue(text.contains("name=\"file\"; filename=\"segment.m4a\""))
+        XCTAssertTrue(text.contains("name=\"file\"; filename=\"audio.m4a\""))
     }
 
     func testMultipartBodyOmitsEmptyPrompt() throws {
-        let body = GroqIOSClient.makeMultipartBody(
+        let body = GroqClient.makeMultipartBody(
             fileData: Data("audio".utf8),
+            filename: "audio.m4a",
+            mimeType: "audio/mp4",
             model: "whisper-large-v3",
             prompt: "",
             boundary: "TestBoundary"
@@ -103,9 +108,9 @@ final class RecordingLifecycleAndPromptTests: XCTestCase {
     }
 
     func testSilentPartIsAnEmptyTranscriptNotAnError() throws {
-        XCTAssertEqual(try GroqIOSClient.transcript(from: Data(#"{"text":"  "}"#.utf8)).text, "")
+        XCTAssertEqual(try GroqClient.extractTranscript(from: Data(#"{"text":"  "}"#.utf8)).text, "")
         let response = #"{"text":" Hello. ","segments":[{"start":0,"end":1.5,"text":" Hello. ","no_speech_prob":0.1}]}"#
-        let transcript = try GroqIOSClient.transcript(from: Data(response.utf8))
+        let transcript = try GroqClient.extractTranscript(from: Data(response.utf8))
         XCTAssertEqual(transcript.text, "Hello.")
         XCTAssertEqual(transcript.segments, [TranscriptSegment(start: 0, end: 1.5, text: " Hello. ")])
 
@@ -124,10 +129,10 @@ final class RecordingLifecycleAndPromptTests: XCTestCase {
     }
 
     func testRetryAfterIsReadAsSeconds() {
-        XCTAssertEqual(GroqIOSClient.seconds(fromRetryAfter: "7"), 7)
-        XCTAssertEqual(GroqIOSClient.seconds(fromRetryAfter: " 2.5 "), 2.5)
-        XCTAssertNil(GroqIOSClient.seconds(fromRetryAfter: nil))
-        XCTAssertNil(GroqIOSClient.seconds(fromRetryAfter: "soon"))
+        XCTAssertEqual(GroqClient.seconds(fromRetryAfter: "7"), 7)
+        XCTAssertEqual(GroqClient.seconds(fromRetryAfter: " 2.5 "), 2.5)
+        XCTAssertNil(GroqClient.seconds(fromRetryAfter: nil))
+        XCTAssertNil(GroqClient.seconds(fromRetryAfter: "soon"))
     }
 
     func testPromptContinuesFromThePreviousPart() {

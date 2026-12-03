@@ -1,4 +1,5 @@
 import Cocoa
+import GroqDictateCore
 import QuartzCore
 
 final class FloatingPanel: NSPanel {
@@ -642,13 +643,6 @@ final class WaveformView: NSView {
     }
 
     static func formatDuration(_ seconds: TimeInterval) -> String {
-        let value = max(0, Int(seconds))
-        let hours = value / 3600
-        let minutes = (value % 3600) / 60
-        let secs = value % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
-        }
-        return String(format: "%d:%02d", minutes, secs)
+        DurationFormatting.format(seconds)
     }
 }

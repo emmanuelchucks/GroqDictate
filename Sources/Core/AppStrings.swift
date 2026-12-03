@@ -65,7 +65,6 @@ enum AppStrings {
         static let spellingFixesHint = "One per line, e.g. Groq: grog, grok"
         static let keyHint = "Stored in Keychain · console.groq.com"
         static let save = "Save"
-        static let checking = "Checking…"
         static let diagnostics = "Diagnostics…"
         static let systemDefaultMic = "System Default"
 
@@ -80,12 +79,7 @@ enum AppStrings {
 
         static let keyEmpty = "API key cannot be empty."
         static let keyInvalid = "Invalid key — should start with gsk_"
-        static let validating = "Checking Groq…"
-        static let keyRejected = "Invalid Groq key"
-        static let accountRestricted = "Account restricted"
-        static let modelUnavailable = "Model unavailable"
         static func keychainError(_ message: String) -> String { "Keychain error: \(message)" }
-        static func validationFailed(_ message: String) -> String { "Groq check failed" }
     }
 
     enum Errors {

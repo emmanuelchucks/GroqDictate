@@ -5,26 +5,36 @@ import CoreML
 #endif
 
 /// One window of the voice detector: how sure it is that someone speaks.
-struct SpeechWindow: Equatable {
-    let start: Double
-    let end: Double
-    let confidence: Double
+public struct SpeechWindow: Equatable, Sendable {
+    public let start: Double
+    public let end: Double
+    public let confidence: Double
+
+    public init(start: Double, end: Double, confidence: Double) {
+        self.start = start
+        self.end = end
+        self.confidence = confidence
+    }
 }
 
-enum SpeechCheck {
+public enum SpeechCheck {
     /// Silero's probability that a window holds speech. Calibrated on the
     /// user's recordings (docs/transcript-cleanup.md).
-    static let threshold = 0.5
+    public static let threshold = 0.5
 
     /// Seconds Silero hears before a stretch starts. With less, it
     /// answered differently from a whole-file pass on more of the user's
     /// recordings (docs/transcript-cleanup.md).
-    static let preroll = 10.0
+    public static let preroll = 10.0
 
     /// Seconds of voice in the range; with no windows there (a range past
     /// the audio's end), all of it counts, erring toward keeping and
     /// resending text.
-    static func voicedSeconds(in range: ClosedRange<Double>, windows: [SpeechWindow], threshold: Double = threshold) -> Double {
+    public static func voicedSeconds(
+        in range: ClosedRange<Double>,
+        windows: [SpeechWindow],
+        threshold: Double = threshold
+    ) -> Double {
         let lower = range.lowerBound, upper = range.upperBound
         guard !windows.isEmpty else { return upper - lower }
         return windows
@@ -34,17 +44,17 @@ enum SpeechCheck {
     }
 
     #if canImport(CoreML)
+    /// True when the bundled Silero Core ML model loaded cleanly.
+    public static var isModelLoaded: Bool { Silero.model != nil }
+
     /// For each range, seconds of voice in it; nil when the audio or the
     /// model can't be read, and then nothing is removed.
-    static func voicedSeconds(in ranges: [ClosedRange<Double>], fileURL: URL) async -> [Double]? {
+    public static func voicedSeconds(in ranges: [ClosedRange<Double>], fileURL: URL) async -> [Double]? {
         await Task.detached(priority: .userInitiated) {
             guard let file = try? AVAudioFile(forReading: fileURL) else { return nil }
             let duration = Double(file.length) / file.processingFormat.sampleRate
             var answers: [Double] = []
             for range in ranges {
-                // Silero carries state from window to window, so it starts a
-                // few seconds early, on the same 256 ms grid as a whole-file
-                // pass, to answer as it would there.
                 let lower = Silero.gridStart(at: max(0, range.lowerBound - preroll))
                 let upper = max(lower, min(duration, range.upperBound + 1))
                 guard let windows = await windows(in: file, from: lower, to: upper) else { return nil }
@@ -56,7 +66,7 @@ enum SpeechCheck {
 
     /// Runs Silero over part of a file in 256 ms windows. Window times are
     /// seconds into the file.
-    static func windows(in file: AVAudioFile, from start: Double, to end: Double) async -> [SpeechWindow]? {
+    public static func windows(in file: AVAudioFile, from start: Double, to end: Double) async -> [SpeechWindow]? {
         guard let model = Silero.model,
               let samples = Silero.samples(of: file, from: start, to: end)
         else { return nil }
@@ -80,27 +90,22 @@ enum SpeechCheck {
 }
 
 #if canImport(CoreML)
-/// Silero VAD v6.2.1 as Core ML (Shared/Models/silero-vad-LICENSE): 4096 new
-/// samples at 16 kHz after the last 64 of the previous chunk, with the LSTM
-/// state carried between chunks.
-///
-/// CPU only: iOS refuses GPU work from an app in the background
-/// (kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted), which is
-/// where most checks run. That is also why Apple's built-in sound classifier,
-/// which uses the GPU, can't do this job.
-struct Silero {
-    static let sampleRate = 16_000.0
-    static let chunkSize = 4096
+/// Silero VAD v6.2.1 as Core ML (CPU-only: iOS refuses GPU work in background).
+public struct Silero {
+    public static let sampleRate = 16_000.0
+    public static let chunkSize = 4096
     private static let contextSize = 64
+    private static let stateSize = 128
 
-    static func gridStart(at seconds: Double) -> Double {
+    public static func gridStart(at seconds: Double) -> Double {
         let window = Double(chunkSize) / sampleRate
         return (seconds / window).rounded(.down) * window
     }
-    private static let stateSize = 128
 
-    static let model: MLModel? = {
-        guard let url = Bundle.main.url(forResource: "silero-vad", withExtension: "mlmodelc") else { return nil }
+    public static let model: MLModel? = {
+        let url = Bundle.module.url(forResource: "silero-vad", withExtension: "mlmodelc")
+            ?? Bundle.main.url(forResource: "silero-vad", withExtension: "mlmodelc")
+        guard let url else { return nil }
         let configuration = MLModelConfiguration()
         configuration.computeUnits = .cpuOnly
         return try? MLModel(contentsOf: url, configuration: configuration)
@@ -111,13 +116,11 @@ struct Silero {
     private var hidden = [Float](repeating: 0, count: stateSize)
     private var cell = [Float](repeating: 0, count: stateSize)
 
-    init(model: MLModel) {
+    public init(model: MLModel) {
         self.model = model
     }
 
-    /// The chance that this chunk holds speech; a short last chunk is padded
-    /// with silence.
-    mutating func probability(of chunk: ArraySlice<Float>) async -> Double? {
+    public mutating func probability(of chunk: ArraySlice<Float>) async -> Double? {
         do {
             let audio = try MLMultiArray(shape: [1, NSNumber(value: Self.contextSize + Self.chunkSize)], dataType: .float32)
             let padded = Array(chunk) + [Float](repeating: 0, count: Self.chunkSize - chunk.count)
@@ -126,8 +129,6 @@ struct Silero {
             let cellInput = try MLMultiArray(shape: [1, NSNumber(value: Self.stateSize)], dataType: .float32)
             Self.fill(hiddenInput, with: hidden)
             Self.fill(cellInput, with: cell)
-            // The async form: the synchronous one isn't safe when two checks
-            // share the model (WWDC23 10049).
             let output = try await model.prediction(from: MLDictionaryFeatureProvider(dictionary: [
                 "audio_input": audio, "hidden_state": hiddenInput, "cell_state": cellInput,
             ]))
@@ -144,8 +145,7 @@ struct Silero {
         }
     }
 
-    /// The stretch as 16 kHz mono samples, whatever the file's format.
-    static func samples(of file: AVAudioFile, from start: Double, to end: Double) -> [Float]? {
+    public static func samples(of file: AVAudioFile, from start: Double, to end: Double) -> [Float]? {
         let format = file.processingFormat
         guard let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: format, to: target)

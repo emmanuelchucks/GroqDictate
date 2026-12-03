@@ -25,6 +25,14 @@ final class AppDelegateLogicTests: XCTestCase {
         XCTAssertEqual(presentation.kind, .other)
         XCTAssertEqual(presentation.message, AppStrings.Errors.unexpectedTranscriptionError)
         XCTAssertEqual(presentation.action, .dismissOnly)
+
+        let unreadable = DictationWorkflowCoordinator.errorPresentation(for: .unreadableAudio)
+        XCTAssertEqual(unreadable.kind, .other)
+        XCTAssertEqual(unreadable.message, AppStrings.Errors.couldntProcessAudio)
+
+        let decoding = DictationWorkflowCoordinator.errorPresentation(for: .decodingFailed)
+        XCTAssertEqual(decoding.kind, .other)
+        XCTAssertEqual(decoding.message, AppStrings.Errors.unexpectedTranscriptionError)
     }
 
     func testEscapeAction_matchesDismissAndCancelStates() {

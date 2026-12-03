@@ -1,3 +1,4 @@
+import GroqDictateCore
 import SwiftUI
 
 struct SettingsView: View {

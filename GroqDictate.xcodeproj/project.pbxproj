@@ -13,42 +13,29 @@
 		09A39943626BC151A75AAEB7 /* ADTS.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6438AB14AD4637CE36A50A8 /* ADTS.swift */; };
 		0CA859C228689E1BC692EA4B /* AudioCaptureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD3423C60FAF9E052C7014FE /* AudioCaptureService.swift */; };
 		0D4E6E9756123D2F454804EF /* AppConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = F06DBCC30E9F864A7CBAF146 /* AppConstants.swift */; };
-		0E247056637D4C2F2F81008E /* IOSKeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C79A48C3E195CFE84963F29 /* IOSKeychainStore.swift */; };
 		12790590AC92EAA8B1524440 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B96327D7F386546D18B479A9 /* Assets.xcassets */; };
 		156BC8B1DC12AC8425F95585 /* AudioRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 353B790FCD5D726C3BE81822 /* AudioRecorder.swift */; };
 		1F8051CBD1A7B17DEEFFE9C5 /* FloatingPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FF9DB77E84DAB948C897224 /* FloatingPanel.swift */; };
 		1FC7F9F995CCA498CFFD79EA /* PermissionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17D1AC83CCF0FA7EB4F8E6DA /* PermissionService.swift */; };
+		1FCFA4256CA87DDA041DD3E0 /* GroqDictateCore in Frameworks */ = {isa = PBXBuildFile; productRef = C5620B1CDBC39407016F4734 /* GroqDictateCore */; };
 		27D916FCF172DA40533592EB /* AppLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECA808B7D1F99932D7A1D06E /* AppLog.swift */; };
-		2A9953AAECC322EFF706066A /* TranscriptCleanup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 426E718F4F729C9E39A00401 /* TranscriptCleanup.swift */; };
 		2ADAD5DE8727BF9163BC6564 /* AppShellCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4F60C497C657F4F15DF5E95 /* AppShellCoordinatorTests.swift */; };
-		30CB4DC95B186C7C5F4A448C /* GroqIOSClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DEEE8E2CED9BE86848C602D /* GroqIOSClient.swift */; };
-		3284F9A80F4E7D9A41A68141 /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BF83D48846C82B2117C8E28 /* KeychainHelper.swift */; };
 		35308FA56C73651DE8138848 /* HotkeyMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 985FE6CA57E573D06BA367F7 /* HotkeyMonitor.swift */; };
 		357F4C8C5ABD79538626EE95 /* UploadMetricsDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52836046DE6233BAC2C6C2CC /* UploadMetricsDelegate.swift */; };
 		3650FAB8442957390F8FF04F /* IOSAppStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2A140DEAD9739D021979305 /* IOSAppStrings.swift */; };
 		3694D105AD5300E6C64ECCDB /* HotkeyMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 748C1BBDA2F2194FEBF01EFC /* HotkeyMonitorTests.swift */; };
-		38DC2EC9880712B86F89D656 /* TranscriptionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78DD936B553E146A6DC9CD76 /* TranscriptionEngine.swift */; };
 		419D49EB7A0C9146DA0A9A97 /* SerialRunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0353A3746920CA6925A48642 /* SerialRunnerTests.swift */; };
 		424D67E43C519FBD44E30990 /* DictationWorkflowCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED99481B3CD4AA98D4E53A31 /* DictationWorkflowCoordinator.swift */; };
 		42A9116C4FE395BB72F046AF /* ADTSTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2E7B5A8345072167B394D16 /* ADTSTests.swift */; };
 		57740BE07224C4B34EEA1900 /* TimingDiagnosticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F383BE09B3E6D1C3029EEEC9 /* TimingDiagnosticsTests.swift */; };
-		598D5D51F04DAEDA88E51BCB /* GroqTranscriptionEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5115F66B76BEDD2652496223 /* GroqTranscriptionEngineTests.swift */; };
 		5B1FCEE75BB5F29343889699 /* GroqDictateIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86B2667019D21508CBD54339 /* GroqDictateIOSApp.swift */; };
 		5EF2AE721EE7A4FE65B5F520 /* AppBootstrapCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E15D5172B603E959A620B91 /* AppBootstrapCoordinatorTests.swift */; };
-		605FB988472C2B769FC41A8C /* PasteTargetInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B0BE28EBDAD867F920D1D48 /* PasteTargetInspector.swift */; };
-		6E385F86CFC602FE270FC2A6 /* GroqAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 418C95F8E57DAB14496A3BE0 /* GroqAPI.swift */; };
 		71C689A77DA3D1E7B84E1D7B /* TimingDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AF6988BD4ABB0F49E6EEA14 /* TimingDiagnostics.swift */; };
-		7B5A3B60C4B6651521980606 /* TranscriptCleanupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9FF94560B58D38B56F42BD3 /* TranscriptCleanupTests.swift */; };
-		8122FC7AC3FCE6A07CAF97FE /* GroqAPIErrorMessageParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A66A177F76658205803E732 /* GroqAPIErrorMessageParsingTests.swift */; };
 		83A56B0B687658B341CD3297 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8AFBADD28B120FFF5999E29 /* ContentView.swift */; };
 		88F3233CC909F860FA9EBCE3 /* SessionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 646F95D12A4D506850C709F0 /* SessionDetailView.swift */; };
-		8CB68A873375790ED17C1FDB /* TranscriptCleanup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 426E718F4F729C9E39A00401 /* TranscriptCleanup.swift */; };
-		90CAF2CD95D1209192ABC8A8 /* SpeechCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5CCFD521445E916B39D8674 /* SpeechCheck.swift */; };
 		90D15C543DC56CC75F2DB9FF /* SetupWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00DE7481DB590DF65091BA6E /* SetupWindow.swift */; };
 		93C0B30B2C700530E61A6FC2 /* AppShellCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEABBD4CEC1B329DBC2A815A /* AppShellCoordinator.swift */; };
 		95AF18D03D3D393DFF3C38FD /* SetupWindowCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B706011927C316F71EA16F1 /* SetupWindowCoordinatorTests.swift */; };
-		9613791A7D7D8C50E705134F /* AudioClip.swift in Sources */ = {isa = PBXBuildFile; fileRef = E654E053B5933BAAF408AAB4 /* AudioClip.swift */; };
-		97851B7C1492ACC48147EA0E /* silero-vad.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = A4832E97D81F546ED8792710 /* silero-vad.mlmodelc */; };
 		98338190BF9324093AE07730 /* AudioExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86EDF1BB1FA5B5B290C8296A /* AudioExport.swift */; };
 		990C6E591524ECD25AF8A277 /* RecordingSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 387EBB83CFCBC3FD53F74887 /* RecordingSession.swift */; };
 		A195DEB2BD188E683551861C /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71FFD4D11D3D8C7EB99FAC38 /* SessionStore.swift */; };
@@ -56,24 +43,21 @@
 		B393F8135CE951BFE04FCBF8 /* SessionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 922D9386748E86345E4083BC /* SessionStoreTests.swift */; };
 		B3CE2A5AE59AD5180BF1B1A3 /* RecordingLifecycleAndPromptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 145F3072653C303545EC06CB /* RecordingLifecycleAndPromptTests.swift */; };
 		B5A43420E0E57A9F1BA3E4A8 /* SetupConfigurationControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57F580D523290A401E280B89 /* SetupConfigurationControllerTests.swift */; };
-		B7704DA467F29D5FF68464A8 /* SpeechCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5CCFD521445E916B39D8674 /* SpeechCheck.swift */; };
 		BF63497E51CAF4AEB04329FC /* AppDelegateLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E48EE166C5CF5EDF1195966F /* AppDelegateLogicTests.swift */; };
 		C1797136EC008188D0BABCCD /* GroqDictateAppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41D35D6260EA825811F3FF69 /* GroqDictateAppModel.swift */; };
 		C325F23FC6328DFF9D71A7D2 /* AppBootstrapCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9286240350B9E8ECB173F1B /* AppBootstrapCoordinator.swift */; };
 		CC87F091ABCB2537FFD026D1 /* SetupConfigurationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7AEC1AF9678746AD926C2D5 /* SetupConfigurationController.swift */; };
 		CCF0C9CA70F08E9C93653280 /* Config.swift in Sources */ = {isa = PBXBuildFile; fileRef = 847D12320F149726245D2221 /* Config.swift */; };
-		CF70290B525EE8A3A67792E1 /* silero-vad.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = A4832E97D81F546ED8792710 /* silero-vad.mlmodelc */; };
 		D03888460ECA00D3BE01E614 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 39658BDC555554934C00F32D /* Assets.xcassets */; };
 		D160096DFAA27F0D95592322 /* AudioPreprocessorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE28824FD1911A5B8CDC11D2 /* AudioPreprocessorTests.swift */; };
 		D3A988FE131D2292FCC3EC8B /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05DB0DE76801ADB10FD9D67C /* main.swift */; };
-		D5195607BD53132839E92A47 /* GroqAPIHTTPErrorMappingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9307D51D1A9B56BAAFAC87CC /* GroqAPIHTTPErrorMappingTests.swift */; };
-		D770F5F875EDA397E47D46B0 /* AudioClip.swift in Sources */ = {isa = PBXBuildFile; fileRef = E654E053B5933BAAF408AAB4 /* AudioClip.swift */; };
 		D857E58B72C39931AF329C13 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A42E63B44CC5C2DAD5AC7322 /* SettingsView.swift */; };
+		D8F6EDEAB45DA6710FACCFDD /* GroqDictateCore in Frameworks */ = {isa = PBXBuildFile; productRef = 9235B092E5AB396C4B47F4FD /* GroqDictateCore */; };
 		DACE024458013D9CA8EC4894 /* AboutDialog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98175286F0C06E36428CBACC /* AboutDialog.swift */; };
 		DB2158EA3753554308C7ED13 /* AppStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 946C9865B161C71D4E3DC512 /* AppStrings.swift */; };
 		E0076DA83F9D1B9F9BF3BC9B /* RecordingLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 305C6103F6AC6530027112F9 /* RecordingLifecycle.swift */; };
 		EF0377FBDA1106E301F6EF1D /* DeleteConfirmation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A26C333E13D74C88F1375ED /* DeleteConfirmation.swift */; };
-		F0DF931D6BBBBD6FCD1F92A1 /* GroqModelValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C90A2F23C886355A172FD65B /* GroqModelValidator.swift */; };
+		FD717EB1EA2E36CB09903537 /* PermissionServiceGuidanceMappingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8C422C69F0D709C6F1DD5DC /* PermissionServiceGuidanceMappingTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -99,7 +83,6 @@
 		0353A3746920CA6925A48642 /* SerialRunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SerialRunnerTests.swift; sourceTree = "<group>"; };
 		05DB0DE76801ADB10FD9D67C /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		0A26C333E13D74C88F1375ED /* DeleteConfirmation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeleteConfirmation.swift; sourceTree = "<group>"; };
-		0C79A48C3E195CFE84963F29 /* IOSKeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSKeychainStore.swift; sourceTree = "<group>"; };
 		0E6FC2C23088EF6AA256D064 /* SerialRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SerialRunner.swift; sourceTree = "<group>"; };
 		145F3072653C303545EC06CB /* RecordingLifecycleAndPromptTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingLifecycleAndPromptTests.swift; sourceTree = "<group>"; };
 		17D1AC83CCF0FA7EB4F8E6DA /* PermissionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionService.swift; sourceTree = "<group>"; };
@@ -110,49 +93,36 @@
 		353B790FCD5D726C3BE81822 /* AudioRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioRecorder.swift; sourceTree = "<group>"; };
 		387EBB83CFCBC3FD53F74887 /* RecordingSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingSession.swift; sourceTree = "<group>"; };
 		39658BDC555554934C00F32D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		418C95F8E57DAB14496A3BE0 /* GroqAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroqAPI.swift; sourceTree = "<group>"; };
 		41D35D6260EA825811F3FF69 /* GroqDictateAppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroqDictateAppModel.swift; sourceTree = "<group>"; };
-		426E718F4F729C9E39A00401 /* TranscriptCleanup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptCleanup.swift; sourceTree = "<group>"; };
-		5115F66B76BEDD2652496223 /* GroqTranscriptionEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroqTranscriptionEngineTests.swift; sourceTree = "<group>"; };
 		52836046DE6233BAC2C6C2CC /* UploadMetricsDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadMetricsDelegate.swift; sourceTree = "<group>"; };
 		57F580D523290A401E280B89 /* SetupConfigurationControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupConfigurationControllerTests.swift; sourceTree = "<group>"; };
 		5AC98FC2E5761699FE2F13BD /* SetupWindowCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupWindowCoordinator.swift; sourceTree = "<group>"; };
 		646F95D12A4D506850C709F0 /* SessionDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionDetailView.swift; sourceTree = "<group>"; };
-		6B0BE28EBDAD867F920D1D48 /* PasteTargetInspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteTargetInspector.swift; sourceTree = "<group>"; };
-		6DEEE8E2CED9BE86848C602D /* GroqIOSClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroqIOSClient.swift; sourceTree = "<group>"; };
 		71FFD4D11D3D8C7EB99FAC38 /* SessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStore.swift; sourceTree = "<group>"; };
 		748C1BBDA2F2194FEBF01EFC /* HotkeyMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyMonitorTests.swift; sourceTree = "<group>"; };
-		78DD936B553E146A6DC9CD76 /* TranscriptionEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionEngine.swift; sourceTree = "<group>"; };
-		7A66A177F76658205803E732 /* GroqAPIErrorMessageParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroqAPIErrorMessageParsingTests.swift; sourceTree = "<group>"; };
 		7AF6988BD4ABB0F49E6EEA14 /* TimingDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimingDiagnostics.swift; sourceTree = "<group>"; };
 		847D12320F149726245D2221 /* Config.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Config.swift; sourceTree = "<group>"; };
 		86B2667019D21508CBD54339 /* GroqDictateIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroqDictateIOSApp.swift; sourceTree = "<group>"; };
 		86EDF1BB1FA5B5B290C8296A /* AudioExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioExport.swift; sourceTree = "<group>"; };
 		8BCFC4F4AE98000D2AA0639A /* GroqDictateIOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = GroqDictateIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		8BF83D48846C82B2117C8E28 /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
 		8FF9DB77E84DAB948C897224 /* FloatingPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingPanel.swift; sourceTree = "<group>"; };
 		922D9386748E86345E4083BC /* SessionStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStoreTests.swift; sourceTree = "<group>"; };
-		9307D51D1A9B56BAAFAC87CC /* GroqAPIHTTPErrorMappingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroqAPIHTTPErrorMappingTests.swift; sourceTree = "<group>"; };
 		946C9865B161C71D4E3DC512 /* AppStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStrings.swift; sourceTree = "<group>"; };
 		98175286F0C06E36428CBACC /* AboutDialog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutDialog.swift; sourceTree = "<group>"; };
 		985FE6CA57E573D06BA367F7 /* HotkeyMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyMonitor.swift; sourceTree = "<group>"; };
 		A42E63B44CC5C2DAD5AC7322 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
-		A4832E97D81F546ED8792710 /* silero-vad.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "silero-vad.mlmodelc"; path = "Shared/Models/silero-vad.mlmodelc"; sourceTree = SOURCE_ROOT; };
 		A7AEC1AF9678746AD926C2D5 /* SetupConfigurationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupConfigurationController.swift; sourceTree = "<group>"; };
-		B5CCFD521445E916B39D8674 /* SpeechCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechCheck.swift; sourceTree = "<group>"; };
 		B8AFBADD28B120FFF5999E29 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		B96327D7F386546D18B479A9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BD3423C60FAF9E052C7014FE /* AudioCaptureService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCaptureService.swift; sourceTree = "<group>"; };
+		BDABBC1604B721663C1A3F36 /* GroqDictateCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = GroqDictateCore; path = Packages/GroqDictateCore; sourceTree = SOURCE_ROOT; };
 		C4F60C497C657F4F15DF5E95 /* AppShellCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppShellCoordinatorTests.swift; sourceTree = "<group>"; };
-		C90A2F23C886355A172FD65B /* GroqModelValidator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroqModelValidator.swift; sourceTree = "<group>"; };
 		C9286240350B9E8ECB173F1B /* AppBootstrapCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBootstrapCoordinator.swift; sourceTree = "<group>"; };
-		C9FF94560B58D38B56F42BD3 /* TranscriptCleanupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptCleanupTests.swift; sourceTree = "<group>"; };
 		CAF7B40CFCD2B13520A546E6 /* GroqDictateIOSTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = GroqDictateIOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		CE28824FD1911A5B8CDC11D2 /* AudioPreprocessorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPreprocessorTests.swift; sourceTree = "<group>"; };
 		D2A140DEAD9739D021979305 /* IOSAppStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSAppStrings.swift; sourceTree = "<group>"; };
 		D6438AB14AD4637CE36A50A8 /* ADTS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ADTS.swift; sourceTree = "<group>"; };
 		E48EE166C5CF5EDF1195966F /* AppDelegateLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegateLogicTests.swift; sourceTree = "<group>"; };
-		E654E053B5933BAAF408AAB4 /* AudioClip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioClip.swift; sourceTree = "<group>"; };
 		ECA808B7D1F99932D7A1D06E /* AppLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLog.swift; sourceTree = "<group>"; };
 		ED99481B3CD4AA98D4E53A31 /* DictationWorkflowCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationWorkflowCoordinator.swift; sourceTree = "<group>"; };
 		EEABBD4CEC1B329DBC2A815A /* AppShellCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppShellCoordinator.swift; sourceTree = "<group>"; };
@@ -160,8 +130,28 @@
 		F06DBCC30E9F864A7CBAF146 /* AppConstants.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConstants.swift; sourceTree = "<group>"; };
 		F2E7B5A8345072167B394D16 /* ADTSTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ADTSTests.swift; sourceTree = "<group>"; };
 		F383BE09B3E6D1C3029EEEC9 /* TimingDiagnosticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimingDiagnosticsTests.swift; sourceTree = "<group>"; };
+		F8C422C69F0D709C6F1DD5DC /* PermissionServiceGuidanceMappingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionServiceGuidanceMappingTests.swift; sourceTree = "<group>"; };
 		FA1486D8921DABF861D36301 /* FocusTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusTracker.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		94D6656D39A8A87A12B0E1EE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1FCFA4256CA87DDA041DD3E0 /* GroqDictateCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C928BC5B0B911BD535188313 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D8F6EDEAB45DA6710FACCFDD /* GroqDictateCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		10B86E0896ADF54CE329BE5A /* iOS */ = {
@@ -179,7 +169,6 @@
 				ECA808B7D1F99932D7A1D06E /* AppLog.swift */,
 				946C9865B161C71D4E3DC512 /* AppStrings.swift */,
 				847D12320F149726245D2221 /* Config.swift */,
-				8BF83D48846C82B2117C8E28 /* KeychainHelper.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -203,24 +192,13 @@
 			path = Sources;
 			sourceTree = "<group>";
 		};
-		2B814A57B406710922246314 /* Shared */ = {
-			isa = PBXGroup;
-			children = (
-				E654E053B5933BAAF408AAB4 /* AudioClip.swift */,
-				B5CCFD521445E916B39D8674 /* SpeechCheck.swift */,
-				426E718F4F729C9E39A00401 /* TranscriptCleanup.swift */,
-			);
-			path = Shared;
-			sourceTree = "<group>";
-		};
 		3D8CFCF8673B55DB69F2DFA9 = {
 			isa = PBXGroup;
 			children = (
-				A4832E97D81F546ED8792710 /* silero-vad.mlmodelc */,
 				202C1EC5FCDEE4F0B61C8E94 /* GroqDictate */,
 				C3546C1AA45C4CF50E77B36A /* GroqDictateTests */,
 				10B86E0896ADF54CE329BE5A /* iOS */,
-				2B814A57B406710922246314 /* Shared */,
+				A699AFD7FC9DA54D9A132923 /* Packages */,
 				2B2DBA571D15F6BFF29D7785 /* Sources */,
 				FC64F7504B0605C3D1D992EF /* Sources */,
 				6F5D2004FA88DAD5D8BAE881 /* Tests */,
@@ -243,8 +221,6 @@
 				D6438AB14AD4637CE36A50A8 /* ADTS.swift */,
 				BD3423C60FAF9E052C7014FE /* AudioCaptureService.swift */,
 				86EDF1BB1FA5B5B290C8296A /* AudioExport.swift */,
-				6DEEE8E2CED9BE86848C602D /* GroqIOSClient.swift */,
-				0C79A48C3E195CFE84963F29 /* IOSKeychainStore.swift */,
 				71FFD4D11D3D8C7EB99FAC38 /* SessionStore.swift */,
 				7AF6988BD4ABB0F49E6EEA14 /* TimingDiagnostics.swift */,
 				52836046DE6233BAC2C6C2CC /* UploadMetricsDelegate.swift */,
@@ -271,12 +247,8 @@
 				275EC8D422A1F5A479BFDF18 /* AudioPreprocessor.swift */,
 				353B790FCD5D726C3BE81822 /* AudioRecorder.swift */,
 				FA1486D8921DABF861D36301 /* FocusTracker.swift */,
-				418C95F8E57DAB14496A3BE0 /* GroqAPI.swift */,
-				C90A2F23C886355A172FD65B /* GroqModelValidator.swift */,
 				985FE6CA57E573D06BA367F7 /* HotkeyMonitor.swift */,
-				6B0BE28EBDAD867F920D1D48 /* PasteTargetInspector.swift */,
 				17D1AC83CCF0FA7EB4F8E6DA /* PermissionService.swift */,
-				78DD936B553E146A6DC9CD76 /* TranscriptionEngine.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -314,6 +286,14 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
+		A699AFD7FC9DA54D9A132923 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				BDABBC1604B721663C1A3F36 /* GroqDictateCore */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
 		B780DAC4F0BF923396AE7C52 /* Core */ = {
 			isa = PBXGroup;
 			children = (
@@ -330,13 +310,10 @@
 				E48EE166C5CF5EDF1195966F /* AppDelegateLogicTests.swift */,
 				C4F60C497C657F4F15DF5E95 /* AppShellCoordinatorTests.swift */,
 				CE28824FD1911A5B8CDC11D2 /* AudioPreprocessorTests.swift */,
-				7A66A177F76658205803E732 /* GroqAPIErrorMessageParsingTests.swift */,
-				9307D51D1A9B56BAAFAC87CC /* GroqAPIHTTPErrorMappingTests.swift */,
-				5115F66B76BEDD2652496223 /* GroqTranscriptionEngineTests.swift */,
 				748C1BBDA2F2194FEBF01EFC /* HotkeyMonitorTests.swift */,
+				F8C422C69F0D709C6F1DD5DC /* PermissionServiceGuidanceMappingTests.swift */,
 				57F580D523290A401E280B89 /* SetupConfigurationControllerTests.swift */,
 				1B706011927C316F71EA16F1 /* SetupWindowCoordinatorTests.swift */,
-				C9FF94560B58D38B56F42BD3 /* TranscriptCleanupTests.swift */,
 			);
 			name = GroqDictateTests;
 			path = Tests/GroqDictateTests;
@@ -385,6 +362,7 @@
 			buildPhases = (
 				57FFD95A1A3DA603CE89D507 /* Sources */,
 				98AC2E051065F2C46CCA6B4B /* Resources */,
+				94D6656D39A8A87A12B0E1EE /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -392,6 +370,7 @@
 			);
 			name = GroqDictate;
 			packageProductDependencies = (
+				C5620B1CDBC39407016F4734 /* GroqDictateCore */,
 			);
 			productName = GroqDictate;
 			productReference = 0067FE2374BD2B119ABBC956 /* GroqDictate.app */;
@@ -439,6 +418,7 @@
 			buildPhases = (
 				8A2A3183F95F3B38527A1066 /* Sources */,
 				AA3571F8B80EF57C1D208DA6 /* Resources */,
+				C928BC5B0B911BD535188313 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -446,6 +426,7 @@
 			);
 			name = GroqDictateIOS;
 			packageProductDependencies = (
+				9235B092E5AB396C4B47F4FD /* GroqDictateCore */,
 			);
 			productName = GroqDictateIOS;
 			productReference = 8BCFC4F4AE98000D2AA0639A /* GroqDictateIOS.app */;
@@ -479,6 +460,9 @@
 			);
 			mainGroup = 3D8CFCF8673B55DB69F2DFA9;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				B474D2778471A5BFF3BB9583 /* XCLocalSwiftPackageReference "Packages/GroqDictateCore" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 9E45049285238FE6D08211C7 /* Products */;
 			projectDirPath = "";
@@ -498,7 +482,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				D03888460ECA00D3BE01E614 /* Assets.xcassets in Resources */,
-				97851B7C1492ACC48147EA0E /* silero-vad.mlmodelc in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -507,7 +490,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				12790590AC92EAA8B1524440 /* Assets.xcassets in Resources */,
-				CF70290B525EE8A3A67792E1 /* silero-vad.mlmodelc in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -522,13 +504,10 @@
 				BF63497E51CAF4AEB04329FC /* AppDelegateLogicTests.swift in Sources */,
 				2ADAD5DE8727BF9163BC6564 /* AppShellCoordinatorTests.swift in Sources */,
 				D160096DFAA27F0D95592322 /* AudioPreprocessorTests.swift in Sources */,
-				8122FC7AC3FCE6A07CAF97FE /* GroqAPIErrorMessageParsingTests.swift in Sources */,
-				D5195607BD53132839E92A47 /* GroqAPIHTTPErrorMappingTests.swift in Sources */,
-				598D5D51F04DAEDA88E51BCB /* GroqTranscriptionEngineTests.swift in Sources */,
 				3694D105AD5300E6C64ECCDB /* HotkeyMonitorTests.swift in Sources */,
+				FD717EB1EA2E36CB09903537 /* PermissionServiceGuidanceMappingTests.swift in Sources */,
 				B5A43420E0E57A9F1BA3E4A8 /* SetupConfigurationControllerTests.swift in Sources */,
 				95AF18D03D3D393DFF3C38FD /* SetupWindowCoordinatorTests.swift in Sources */,
-				7B5A3B60C4B6651521980606 /* TranscriptCleanupTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -542,25 +521,17 @@
 				27D916FCF172DA40533592EB /* AppLog.swift in Sources */,
 				93C0B30B2C700530E61A6FC2 /* AppShellCoordinator.swift in Sources */,
 				DB2158EA3753554308C7ED13 /* AppStrings.swift in Sources */,
-				D770F5F875EDA397E47D46B0 /* AudioClip.swift in Sources */,
 				005D51645EE05FF7BA6C2447 /* AudioPreprocessor.swift in Sources */,
 				156BC8B1DC12AC8425F95585 /* AudioRecorder.swift in Sources */,
 				CCF0C9CA70F08E9C93653280 /* Config.swift in Sources */,
 				424D67E43C519FBD44E30990 /* DictationWorkflowCoordinator.swift in Sources */,
 				1F8051CBD1A7B17DEEFFE9C5 /* FloatingPanel.swift in Sources */,
 				052638DD34D768594E2FCBC7 /* FocusTracker.swift in Sources */,
-				6E385F86CFC602FE270FC2A6 /* GroqAPI.swift in Sources */,
-				F0DF931D6BBBBD6FCD1F92A1 /* GroqModelValidator.swift in Sources */,
 				35308FA56C73651DE8138848 /* HotkeyMonitor.swift in Sources */,
-				3284F9A80F4E7D9A41A68141 /* KeychainHelper.swift in Sources */,
-				605FB988472C2B769FC41A8C /* PasteTargetInspector.swift in Sources */,
 				1FC7F9F995CCA498CFFD79EA /* PermissionService.swift in Sources */,
 				CC87F091ABCB2537FFD026D1 /* SetupConfigurationController.swift in Sources */,
 				90D15C543DC56CC75F2DB9FF /* SetupWindow.swift in Sources */,
 				B05B65EA4AC165118DD4629D /* SetupWindowCoordinator.swift in Sources */,
-				B7704DA467F29D5FF68464A8 /* SpeechCheck.swift in Sources */,
-				8CB68A873375790ED17C1FDB /* TranscriptCleanup.swift in Sources */,
-				38DC2EC9880712B86F89D656 /* TranscriptionEngine.swift in Sources */,
 				D3A988FE131D2292FCC3EC8B /* main.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -583,24 +554,19 @@
 			files = (
 				09A39943626BC151A75AAEB7 /* ADTS.swift in Sources */,
 				0CA859C228689E1BC692EA4B /* AudioCaptureService.swift in Sources */,
-				9613791A7D7D8C50E705134F /* AudioClip.swift in Sources */,
 				98338190BF9324093AE07730 /* AudioExport.swift in Sources */,
 				83A56B0B687658B341CD3297 /* ContentView.swift in Sources */,
 				EF0377FBDA1106E301F6EF1D /* DeleteConfirmation.swift in Sources */,
 				C1797136EC008188D0BABCCD /* GroqDictateAppModel.swift in Sources */,
 				5B1FCEE75BB5F29343889699 /* GroqDictateIOSApp.swift in Sources */,
-				30CB4DC95B186C7C5F4A448C /* GroqIOSClient.swift in Sources */,
 				3650FAB8442957390F8FF04F /* IOSAppStrings.swift in Sources */,
-				0E247056637D4C2F2F81008E /* IOSKeychainStore.swift in Sources */,
 				E0076DA83F9D1B9F9BF3BC9B /* RecordingLifecycle.swift in Sources */,
 				990C6E591524ECD25AF8A277 /* RecordingSession.swift in Sources */,
 				0030D4588317E10EC8B746E1 /* SerialRunner.swift in Sources */,
 				88F3233CC909F860FA9EBCE3 /* SessionDetailView.swift in Sources */,
 				A195DEB2BD188E683551861C /* SessionStore.swift in Sources */,
 				D857E58B72C39931AF329C13 /* SettingsView.swift in Sources */,
-				90CAF2CD95D1209192ABC8A8 /* SpeechCheck.swift in Sources */,
 				71C689A77DA3D1E7B84E1D7B /* TimingDiagnostics.swift in Sources */,
-				2A9953AAECC322EFF706066A /* TranscriptCleanup.swift in Sources */,
 				357F4C8C5ABD79538626EE95 /* UploadMetricsDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -949,6 +915,24 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		B474D2778471A5BFF3BB9583 /* XCLocalSwiftPackageReference "Packages/GroqDictateCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/GroqDictateCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		9235B092E5AB396C4B47F4FD /* GroqDictateCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = GroqDictateCore;
+		};
+		C5620B1CDBC39407016F4734 /* GroqDictateCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = GroqDictateCore;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 85B79A8AFFB09D30539D6AC0 /* Project object */;
 }

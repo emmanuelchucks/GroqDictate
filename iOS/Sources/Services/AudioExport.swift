@@ -1,28 +1,7 @@
-import AVFoundation
 import CoreTransferable
+import Foundation
+import GroqDictateCore
 import UniformTypeIdentifiers
-
-enum AudioExport {
-    /// The recording as M4A at `destination`. A take is raw AAC (ADTS) so it
-    /// can be read while it is written; most apps, and Groq, take M4A, so it
-    /// is rewrapped without re-encoding. An older part already is M4A.
-    static func m4a(from source: URL, to destination: URL) async throws {
-        try? FileManager.default.removeItem(at: destination)
-        guard source.pathExtension == "aac" else {
-            try FileManager.default.copyItem(at: source, to: destination)
-            return
-        }
-        guard let export = AVAssetExportSession(asset: AVURLAsset(url: source), presetName: AVAssetExportPresetPassthrough)
-        else { throw CocoaError(.fileReadCorruptFile) }
-        export.outputURL = destination
-        export.outputFileType = .m4a
-        await export.export()
-        guard export.status == .completed else {
-            try? FileManager.default.removeItem(at: destination)
-            throw CocoaError(.fileReadCorruptFile)
-        }
-    }
-}
 
 /// A recording's audio as shared: an M4A named after when it was recorded,
 /// made only when the user picks where to send it.
@@ -37,7 +16,7 @@ struct SharedAudio: Transferable {
             try? FileManager.default.removeItem(at: folder)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let destination = folder.appendingPathComponent(audio.name).appendingPathExtension("m4a")
-            try await AudioExport.m4a(from: audio.source, to: destination)
+            try await AudioClip.rewrapToM4A(from: audio.source, to: destination)
             return SentTransferredFile(destination)
         }
     }

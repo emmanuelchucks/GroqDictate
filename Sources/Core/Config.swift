@@ -1,6 +1,7 @@
 import Foundation
+import GroqDictateCore
 
-struct Config {
+struct Config: Sendable {
     let apiKey: String
     let model: String
     let inputGain: Float
@@ -18,22 +19,18 @@ struct Config {
     }
 
     enum DefaultValue {
-        static let model = "whisper-large-v3"
+        static let model = GroqModelOption.defaultModelID
         static let inputGain: Float = 1.0
     }
 
-    struct ModelOption: Equatable {
-        let id: String
-        let title: String
-    }
+    typealias ModelOption = GroqModelOption
 
-    static let modelOptions: [ModelOption] = [
-        ModelOption(id: "whisper-large-v3", title: "Whisper Large V3 (most accurate)"),
-        ModelOption(id: "whisper-large-v3-turbo", title: "Whisper Large V3 Turbo")
-    ]
+    static let modelOptions: [ModelOption] = GroqModelOption.all
+
+    static let keychain = KeychainStore(service: "com.groqdictate", accessibility: .whenUnlocked)
 
     static func load() -> Config? {
-        guard let apiKey = KeychainHelper.load(key: KeychainKey.apiKey), !apiKey.isEmpty else {
+        guard let apiKey = keychain.load(account: KeychainKey.apiKey), !apiKey.isEmpty else {
             return nil
         }
 
@@ -50,17 +47,11 @@ struct Config {
     }
 
     static func resolvedModelID(_ storedValue: String?) -> String {
-        guard
-            let storedValue,
-            modelOptions.contains(where: { $0.id == storedValue })
-        else {
-            return DefaultValue.model
-        }
-        return storedValue
+        GroqModelOption.resolvedModelID(storedValue)
     }
 
     static func saveAPIKey(_ key: String) throws {
-        try KeychainHelper.save(key: KeychainKey.apiKey, value: key)
+        try keychain.save(key, account: KeychainKey.apiKey)
     }
 
     static func savePreferences(model: String, micUID: String?, inputGain: Float) {
@@ -79,7 +70,7 @@ struct Config {
     }
 
     static var hasAPIKey: Bool {
-        guard let key = KeychainHelper.load(key: KeychainKey.apiKey) else { return false }
+        guard let key = keychain.load(account: KeychainKey.apiKey) else { return false }
         return !key.isEmpty
     }
 }

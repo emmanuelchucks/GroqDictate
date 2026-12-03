@@ -1,7 +1,11 @@
 import XCTest
-@testable import GroqDictate
+@testable import GroqDictateCore
 
 final class TranscriptCleanupTests: XCTestCase {
+    func testSileroModelLoadsFromPackageBundle() {
+        XCTAssertTrue(SpeechCheck.isModelLoaded, "silero-vad.mlmodelc must load from GroqDictateCore's resource bundle")
+    }
+
     func testOnlyWholeSegmentsOfListedPhrasesAreCandidates() {
         for phantom in ["Thank you.", " Tthank you Tthank you Tthank you.", "T'hank you. Thank you for watching!",
                         "Subtitles by the Amara.org community", "Thank you so much.", ". . . .", ""] {

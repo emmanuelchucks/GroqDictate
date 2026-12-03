@@ -1,4 +1,5 @@
 import Foundation
+import GroqDictateCore
 
 struct SetupConfigurationState: Equatable {
     struct MicrophoneOption: Equatable {
@@ -27,15 +28,9 @@ enum SetupSaveError: Error, Equatable {
     case emptyAPIKey
     case invalidAPIKey
     case keychainFailure(String)
-    case remoteInvalidKey
-    case remoteAccountRestricted
-    case remoteModelUnavailable
-    case remoteValidationFailed(String)
 }
 
 final class SetupConfigurationController {
-    typealias RemoteValidation = (String, String, @escaping (GroqModelValidationResult) -> Void) -> Void
-
     private let loadAPIKey: () -> String?
     private let loadSelectedModelID: () -> String?
     private let loadSelectedMicrophoneID: () -> String?
@@ -45,12 +40,11 @@ final class SetupConfigurationController {
     private let savePreferences: (String, String?, Float) -> Void
     private let loadSpellingFixes: () -> String
     private let saveSpellingFixes: (String) -> Void
-    private let validateRemotely: RemoteValidation
 
     convenience init() {
         self.init(
             loadAPIKey: {
-                KeychainHelper.load(key: Config.KeychainKey.apiKey)
+                Config.keychain.load(account: Config.KeychainKey.apiKey)
             },
             loadSelectedModelID: {
                 UserDefaults.standard.string(forKey: Config.DefaultsKey.model)
@@ -65,8 +59,7 @@ final class SetupConfigurationController {
             saveAPIKey: Config.saveAPIKey,
             savePreferences: Config.savePreferences,
             loadSpellingFixes: Config.loadSpellingFixes,
-            saveSpellingFixes: Config.saveSpellingFixes,
-            validateRemotely: GroqModelValidator.validate
+            saveSpellingFixes: Config.saveSpellingFixes
         )
     }
 
@@ -79,8 +72,7 @@ final class SetupConfigurationController {
         saveAPIKey: @escaping (String) throws -> Void,
         savePreferences: @escaping (String, String?, Float) -> Void,
         loadSpellingFixes: @escaping () -> String = { "" },
-        saveSpellingFixes: @escaping (String) -> Void = { _ in },
-        validateRemotely: @escaping RemoteValidation = { _, _, completion in completion(.networkUnavailable) }
+        saveSpellingFixes: @escaping (String) -> Void = { _ in }
     ) {
         self.loadAPIKey = loadAPIKey
         self.loadSelectedModelID = loadSelectedModelID
@@ -91,7 +83,6 @@ final class SetupConfigurationController {
         self.savePreferences = savePreferences
         self.loadSpellingFixes = loadSpellingFixes
         self.saveSpellingFixes = saveSpellingFixes
-        self.validateRemotely = validateRemotely
     }
 
     func makeState() -> SetupConfigurationState {
@@ -116,17 +107,15 @@ final class SetupConfigurationController {
         )
     }
 
-    func save(_ request: SetupSaveRequest, completion: @escaping (Result<Void, SetupSaveError>) -> Void) {
+    func save(_ request: SetupSaveRequest) -> Result<Void, SetupSaveError> {
         let key = request.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else {
             AppLog.metric("setup_validation", category: .app, level: .event, values: ["result": "empty_key", "stage": "local"])
-            completion(.failure(.emptyAPIKey))
-            return
+            return .failure(.emptyAPIKey)
         }
         guard key.hasPrefix("gsk_") else {
             AppLog.metric("setup_validation", category: .app, level: .event, values: ["result": "invalid_prefix", "stage": "local"])
-            completion(.failure(.invalidAPIKey))
-            return
+            return .failure(.invalidAPIKey)
         }
 
         let state = makeState()
@@ -135,86 +124,30 @@ final class SetupConfigurationController {
             from: request.selectedMicrophoneID,
             options: state.microphoneOptions
         )
-
         let spellingFixes = String(
             request.spellingFixes.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SpellingFixes.maximumCharacters)
         )
 
-        // Skip remote validation when only local preferences (mic, gain, spelling fixes) changed.
-        if !state.existingAPIKey.isEmpty
-            && key == state.existingAPIKey
-            && selectedModelID == state.selectedModelID
-        {
-            savePreferences(selectedModelID, selectedMicrophoneID, request.inputGain)
-            saveSpellingFixes(spellingFixes)
-            AppLog.metric(
-                "setup_save",
-                category: .app,
-                level: .event,
-                values: [
-                    "model": selectedModelID,
-                    "remote_validation": "skipped_unchanged_credentials",
-                    "result": "saved"
-                ]
-            )
-            completion(.success(()))
-            return
-        }
-
-        validateRemotely(key, selectedModelID) { [saveAPIKey, savePreferences, saveSpellingFixes] validationResult in
-            AppLog.metric(
-                "setup_validation",
-                category: .app,
-                level: .event,
-                values: [
-                    "model": selectedModelID,
-                    "result": Self.describe(validationResult),
-                    "stage": "remote"
-                ]
-            )
-
-            switch validationResult {
-            case .valid, .networkUnavailable, .serviceUnavailable:
-                do {
-                    try saveAPIKey(key)
-                    savePreferences(selectedModelID, selectedMicrophoneID, request.inputGain)
-                    saveSpellingFixes(spellingFixes)
-                    AppLog.metric(
-                        "setup_save",
-                        category: .app,
-                        level: .event,
-                        values: [
-                            "model": selectedModelID,
-                            "remote_validation": Self.describe(validationResult),
-                            "result": "saved"
-                        ]
-                    )
-                    completion(.success(()))
-                } catch {
-                    completion(.failure(.keychainFailure(error.localizedDescription)))
-                }
-            case .invalidKey:
-                completion(.failure(.remoteInvalidKey))
-            case .accountRestricted:
-                completion(.failure(.remoteAccountRestricted))
-            case .modelUnavailable:
-                completion(.failure(.remoteModelUnavailable))
-            case .other(let message):
-                completion(.failure(.remoteValidationFailed(message)))
+        if key != state.existingAPIKey {
+            do {
+                try saveAPIKey(key)
+            } catch {
+                return .failure(.keychainFailure(error.localizedDescription))
             }
         }
-    }
 
-    private static func describe(_ result: GroqModelValidationResult) -> String {
-        switch result {
-        case .valid: return "valid"
-        case .invalidKey: return "invalid_key"
-        case .accountRestricted: return "account_restricted"
-        case .modelUnavailable: return "model_unavailable"
-        case .networkUnavailable: return "network_unavailable_allowed"
-        case .serviceUnavailable: return "service_unavailable_allowed"
-        case .other: return "other"
-        }
+        savePreferences(selectedModelID, selectedMicrophoneID, request.inputGain)
+        saveSpellingFixes(spellingFixes)
+        AppLog.metric(
+            "setup_save",
+            category: .app,
+            level: .event,
+            values: [
+                "model": selectedModelID,
+                "result": "saved"
+            ]
+        )
+        return .success(())
     }
 
     private func filteredMicrophoneOptions(from devices: [AudioDevice]) -> [SetupConfigurationState.MicrophoneOption] {

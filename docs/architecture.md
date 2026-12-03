@@ -4,12 +4,14 @@ This document captures non-obvious implementation decisions and runtime constrai
 
 ## Code ownership
 
-- `Sources/App/` coordinates app lifecycle, workflow state, and cross-service decisions.
-- `Sources/Core/` owns constants, strings, config, keychain helpers, and diagnostics primitives.
-- `Sources/Services/` owns integrations with audio, focus, hotkeys, permissions, paste target inspection, networking, and transcription.
-- `Sources/UI/` renders the floating panel and Settings UI.
+- `Packages/GroqDictateCore/` is the local Swift package shared by macOS and iOS. It owns the Groq Whisper HTTP client (`GroqClient`, `GroqError`, `GroqTranscript`, `GroqModelOption`), phantom-phrase and dropped-speech recovery (`TranscriptCleanup`, `SpeechCheck` with its bundled `silero-vad.mlmodelc`, `AudioClip`, `SpellingFixes`), `KeychainStore`, and `DurationFormatting`.
+- `Sources/App/` coordinates macOS app lifecycle, workflow state, and cross-service decisions.
+- `Sources/Core/` owns macOS constants, strings, config, and diagnostics primitives.
+- `Sources/Services/` owns macOS integrations with audio (`AudioRecorder`, `AudioPreprocessor`), focus, hotkeys, and permissions.
+- `Sources/UI/` renders the macOS floating panel and Settings UI.
+- `iOS/Sources/` owns the iPhone capture, durable ADTS session store, background/interruption handling, timing diagnostics, and SwiftUI views.
 
-Keep business transitions out of UI views. Keep user-facing copy out of low-level services where possible.
+Keep business transitions out of UI views. Keep user-facing copy out of low-level services and `GroqDictateCore`.
 
 ## iOS target
 
@@ -97,7 +99,7 @@ Durable request choices:
 - `temperature = 0` because Groq recommends the default `0` for STT and deterministic dictation is desirable.
 - set `language = en` for the default English dictation path because Groq documents that providing the input language improves accuracy and latency.
 - prefer `whisper-large-v3` by default; keep `whisper-large-v3-turbo` as the fast/cheap option.
-- clean the returned segments, never the audio: `Shared/` (both apps) removes phantom phrases where Silero VAD hears no voice, re-sends ones with a voice under them, then applies the user's spelling fixes. The Mac checks its WAV before deleting it and offers "Copy Original Transcript" in the menu after a removal (`docs/transcript-cleanup.md`).
+- clean the returned segments, never the audio: `Packages/GroqDictateCore` (shared by both apps) removes phantom phrases where Silero VAD hears no voice, re-sends ones with a voice under them, then applies the user's spelling fixes. The Mac checks its WAV before deleting it and offers "Copy Original Transcript" in the menu after a removal (`docs/transcript-cleanup.md`).
 
 Avoid hidden defaults/overrides for product behavior. If a future setting matters to users, it should be visible and understandable.
 
@@ -127,7 +129,7 @@ They should help answer:
 - Was audio silent, clipped, too long, or too large?
 - Which model was used?
 - What Groq status/request id/retry/rate-limit context was observed?
-- Was Settings validation local, remote-successful, remote-invalid, or skipped because offline?
+- Were Settings edits persisted cleanly, and did local key validation reject empty/malformed keys?
 
 Privacy rules:
 

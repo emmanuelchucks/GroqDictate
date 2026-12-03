@@ -1,4 +1,5 @@
 import Cocoa
+import GroqDictateCore
 import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -12,7 +13,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let panel = FloatingPanel()
     private let recorder = AudioRecorder()
     private let focusTracker = FocusTracker()
-    private let pasteTargetInspector = PasteTargetInspector()
     private let hotkeys = HotkeyMonitor()
     private let setupConfigurationController = SetupConfigurationController()
     private lazy var shellCoordinator = makeShellCoordinator()
@@ -51,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Config.hasAPIKey {
             AppLog.audit("startup branch=runtime has_api_key=true", category: .app)
             applyConfig()
-            GroqAPI.warmConnection()
+            GroqClient.warmConnection()
             bootstrapCoordinator.prepareForRuntimeUse()
         } else {
             AppLog.audit("startup branch=onboarding has_api_key=false", category: .app)
@@ -217,10 +217,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             handleSave: { [weak self] returnApp in
                 guard let self else { return }
                 self.applyConfig()
-                self.bootstrapCoordinator.prepareForRuntimeUse(
-                    reactivateAppAfterBootstrap: true,
-                    appToReactivate: returnApp
-                )
+                if self.workflow.retryAfterSettingsSaveIfNeeded() {
+                    self.bootstrapCoordinator.prepareForRuntimeUse(reactivateAppAfterBootstrap: false)
+                } else {
+                    self.bootstrapCoordinator.prepareForRuntimeUse(
+                        reactivateAppAfterBootstrap: true,
+                        appToReactivate: returnApp
+                    )
+                }
             }
         )
     }
@@ -229,8 +233,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let coordinator = DictationWorkflowCoordinator(
             recorder: recorder,
             focusTracker: focusTracker,
-            pasteTargetInspector: pasteTargetInspector,
-            transcriptionEngine: GroqTranscriptionEngine(),
             loadConfig: Config.load,
             openMicrophoneSettings: { NSWorkspace.shared.open(AppConstants.URLs.microphonePrivacySettings) },
             showSettings: { [weak self] in

@@ -238,7 +238,6 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
 
     private var micPreview: SettingsMicPreview?
     private var didSave = false
-    private var isSaving = false
 
     var onSave: (() -> Void)?
     var onClose: ((Bool) -> Void)?
@@ -298,7 +297,6 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
     }
 
     override func cancelOperation(_ sender: Any?) {
-        guard !isSaving else { return }
         close()
     }
 
@@ -606,7 +604,7 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
     }
 
     private func updateSaveButtonEnabled() {
-        saveButton?.isEnabled = !isSaving && hasChanges
+        saveButton?.isEnabled = hasChanges
     }
 
     func refreshPermissions() {
@@ -751,7 +749,6 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
     }
 
     @objc private func save() {
-        guard !isSaving else { return }
         let request = SetupSaveRequest(
             apiKey: apiKeyField.stringValue,
             selectedModelID: (modelPopup.selectedItem?.representedObject as? String) ?? Config.DefaultValue.model,
@@ -760,38 +757,16 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
             spellingFixes: spellingFixesView.string
         )
 
-        isSaving = true
-        saveButton?.isEnabled = false
-        saveButton?.title = AppStrings.Setup.checking
-        showStatus(AppStrings.Setup.validating, isError: false)
-
-        configurationController.save(request) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.isSaving = false
-                self.saveButton?.title = AppStrings.Setup.save
-                self.updateSaveButtonEnabled()
-
-                switch result {
-                case .success:
-                    self.didSave = true
-                    self.close()
-                case .failure(.emptyAPIKey):
-                    self.showStatus(AppStrings.Setup.keyEmpty, isError: true)
-                case .failure(.invalidAPIKey):
-                    self.showStatus(AppStrings.Setup.keyInvalid, isError: true)
-                case .failure(.keychainFailure(let message)):
-                    self.showStatus(AppStrings.Setup.keychainError(message), isError: true)
-                case .failure(.remoteInvalidKey):
-                    self.showStatus(AppStrings.Setup.keyRejected, isError: true)
-                case .failure(.remoteAccountRestricted):
-                    self.showStatus(AppStrings.Setup.accountRestricted, isError: true)
-                case .failure(.remoteModelUnavailable):
-                    self.showStatus(AppStrings.Setup.modelUnavailable, isError: true)
-                case .failure(.remoteValidationFailed(let message)):
-                    self.showStatus(AppStrings.Setup.validationFailed(message), isError: true)
-                }
-            }
+        switch configurationController.save(request) {
+        case .success:
+            didSave = true
+            close()
+        case .failure(.emptyAPIKey):
+            showStatus(AppStrings.Setup.keyEmpty, isError: true)
+        case .failure(.invalidAPIKey):
+            showStatus(AppStrings.Setup.keyInvalid, isError: true)
+        case .failure(.keychainFailure(let message)):
+            showStatus(AppStrings.Setup.keychainError(message), isError: true)
         }
     }
 
@@ -800,12 +775,6 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         statusLabel.textColor = isError ? .systemOrange : .secondaryLabelColor
         statusLabel.isHidden = text.isEmpty
         fitWindowToContent()
-    }
-
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard isSaving else { return true }
-        showStatus(AppStrings.Setup.validating, isError: false)
-        return false
     }
 
     func windowWillClose(_ notification: Notification) {

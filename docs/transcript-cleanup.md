@@ -24,7 +24,7 @@ Whisper writes stock phrases ("Thank you.", "Thank you for watching.", "Subtitle
 A segment is removed only when both hold:
 
 1. Its whole text, lowercased with punctuation and spaces collapsed, is one or more phrases from `PhantomPhrases.list` (or nothing but punctuation). Single common words ("you", "okay") stay off the list.
-2. Silero VAD (v6.2.1 as Core ML, 256 ms windows, `Shared/SpeechCheck.swift`) hears no voice within the segment or half a second either side (Whisper's timings are loose): its probability stays under 0.5 in every window there. It starts ten seconds before the stretch, on the same 256 ms grid as a pass over the whole file, because it carries state from window to window. If it can't read the audio or load the model, nothing is removed.
+2. Silero VAD (v6.2.1 as Core ML, 256 ms windows, `Packages/GroqDictateCore/Sources/GroqDictateCore/SpeechCheck.swift`) hears no voice within the segment or half a second either side (Whisper's timings are loose): its probability stays under 0.5 in every window there. It starts ten seconds before the stretch, on the same 256 ms grid as a pass over the whole file, because it carries state from window to window. If it can't read the audio or load the model, nothing is removed.
 
 A segment that repeats the prompt (20 characters or more found in it) is a candidate too: Whisper echoes the prompt on silence. Before, the iPhone emptied such a part on text alone.
 
@@ -35,15 +35,15 @@ Everything else stays. A candidate with a voice under it (with the half-second m
 | Job | Owner | Not |
 | --- | --- | --- |
 | Words and timings | Groq `verbose_json` segments | our own audio cutting or VAD trimming |
-| Is anyone speaking here | Silero VAD as Core ML on the CPU only, both platforms (`Shared/Models/silero-vad.mlmodelc`) | Apple's built-in sound classifier (it runs on the GPU, which iOS refuses to apps in the background), loudness thresholds, Groq scores |
-| Which phrases are phantoms | `PhantomPhrases` list in `Shared/`, matched whole | substring or prefix matching |
+| Is anyone speaking here | Silero VAD as Core ML on the CPU only, both platforms (`Packages/GroqDictateCore/Sources/GroqDictateCore/Resources/silero-vad.mlmodelc`) | Apple's built-in sound classifier (it runs on the GPU, which iOS refuses to apps in the background), loudness thresholds, Groq scores |
+| Which phrases are phantoms | `PhantomPhrases` list in `GroqDictateCore`, matched whole | substring or prefix matching |
 | Names | the user's "Spelling fixes" setting, applied after cleanup, whole words | Whisper's prompt |
 | Recovering a wrong removal | the unfiltered text kept beside the cleaned text | logs (transcript text is never logged) |
 | Words Whisper replaced with a phrase, or dropped | a second Groq request for that stretch alone | our own speech recognition, splitting every part into short requests (Groq's 20 requests a minute) |
 
 ## Where it runs
 
-- Shared code in `Shared/` is compiled into both apps: the phrase list and matching, the segment filter (pure, tested), spelling fixes (pure, tested) and the speech check.
+- Shared code in `Packages/GroqDictateCore` is linked by both apps: the phrase list and matching, the segment filter (pure, tested), spelling fixes (pure, tested) and the speech check.
 - iPhone: the transcription pass cleans each part after Groq answers, reading the part's own audio, and stores `rawTranscript` (Groq's text) and `transcript` (cleaned) in one `SessionStore.update`. The next part's prompt uses the cleaned text. Spelling fixes apply when a transcript is shown or copied, so editing the list fixes old recordings too. The recording's detail shows "Copy original" when the two differ.
 - Mac: `DictationWorkflowCoordinator` cleans the transcript on the WAV before deleting it, then pastes the cleaned, fixed text; a dictation that was only phantoms shows "No speech". The menu's "Copy Original Transcript" is enabled after a removal.
 - The voice check runs only when some segment is a candidate or has fewer than 1.5 words per second of its length, and only over those stretches. It answers seconds of voice per stretch; if it can't read the file, nothing is removed or sent again.

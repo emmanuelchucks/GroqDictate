@@ -71,17 +71,24 @@ final class SetupConfigurationControllerTests: XCTestCase {
             }
         )
 
-        assertSave(controller, request: .init(apiKey: "   ", selectedModelID: Config.DefaultValue.model, selectedMicrophoneID: nil, inputGain: 5), equals: .failure(.emptyAPIKey))
-        assertSave(controller, request: .init(apiKey: "abc123", selectedModelID: Config.DefaultValue.model, selectedMicrophoneID: nil, inputGain: 5), equals: .failure(.invalidAPIKey))
+        assertResult(
+            controller.save(.init(apiKey: "   ", selectedModelID: Config.DefaultValue.model, selectedMicrophoneID: nil, inputGain: 5)),
+            equals: .failure(.emptyAPIKey)
+        )
+        assertResult(
+            controller.save(.init(apiKey: "abc123", selectedModelID: Config.DefaultValue.model, selectedMicrophoneID: nil, inputGain: 5)),
+            equals: .failure(.invalidAPIKey)
+        )
         XCTAssertTrue(savedAPIKeys.isEmpty)
         XCTAssertTrue(savedPreferences.isEmpty)
     }
 
-    func testSave_persistsAfterSuccessfulRemoteValidation() {
+    func testSave_persistsLocallyWithoutNetworkRoundTrip() {
         var savedAPIKey: String?
         var savedModel: String?
         var savedMicrophone: String?
         var savedGain: Float?
+        var savedFixes: String?
 
         let controller = makeController(
             loadInputDevices: {
@@ -95,127 +102,60 @@ final class SetupConfigurationControllerTests: XCTestCase {
                 savedMicrophone = mic
                 savedGain = gain
             },
-            validateRemotely: { _, _, completion in completion(.valid) }
+            saveSpellingFixes: { savedFixes = $0 }
         )
 
-        assertSave(
-            controller,
-            request: .init(
+        let result = controller.save(
+            .init(
                 apiKey: "  gsk_live_key  ",
                 selectedModelID: "whisper-large-v3",
                 selectedMicrophoneID: "missing-mic",
-                inputGain: 3.5
-            ),
-            equals: .success(())
+                inputGain: 3.5,
+                spellingFixes: "  Groq: grog  "
+            )
         )
 
+        assertResult(result, equals: .success(()))
         XCTAssertEqual(savedAPIKey, "gsk_live_key")
         XCTAssertEqual(savedModel, "whisper-large-v3")
         XCTAssertNil(savedMicrophone)
         XCTAssertEqual(savedGain, 3.5)
+        XCTAssertEqual(savedFixes, "Groq: grog")
     }
 
-    func testSave_allowsLocallyValidKeyWhenRemoteValidationIsUnavailable() {
-        var savedAPIKey: String?
-        let controller = makeController(
-            saveAPIKey: { savedAPIKey = $0 },
-            validateRemotely: { _, _, completion in completion(.networkUnavailable) }
-        )
-
-        assertSave(
-            controller,
-            request: .init(apiKey: "gsk_offline", selectedModelID: Config.DefaultValue.model, selectedMicrophoneID: nil, inputGain: 2),
-            equals: .success(())
-        )
-        XCTAssertEqual(savedAPIKey, "gsk_offline")
-    }
-
-    func testSave_blocksDefinitiveRemoteValidationFailures() {
-        let cases: [(GroqModelValidationResult, SetupSaveError)] = [
-            (.invalidKey, .remoteInvalidKey),
-            (.accountRestricted, .remoteAccountRestricted),
-            (.modelUnavailable, .remoteModelUnavailable),
-            (.other("bad response"), .remoteValidationFailed("bad response"))
-        ]
-
-        for (validationResult, expectedError) in cases {
-            var didPersist = false
-            let controller = makeController(
-                saveAPIKey: { _ in didPersist = true },
-                savePreferences: { _, _, _ in didPersist = true },
-                validateRemotely: { _, _, completion in completion(validationResult) }
-            )
-
-            assertSave(
-                controller,
-                request: .init(apiKey: "gsk_test", selectedModelID: Config.DefaultValue.model, selectedMicrophoneID: nil, inputGain: 2),
-                equals: .failure(expectedError)
-            )
-            XCTAssertFalse(didPersist)
-        }
-    }
-
-    func testSave_skipsRemoteValidationWhenOnlyLocalPreferencesChange() {
-        var remoteValidationCalls = 0
+    func testSave_skipsKeychainWriteWhenKeyIsUnchanged() {
         var savedSpellingFixes: String?
         var savedGain: Float?
 
-        let controller = SetupConfigurationController(
+        let controller = makeController(
             loadAPIKey: { "gsk_existing" },
             loadSelectedModelID: { "whisper-large-v3" },
-            loadSelectedMicrophoneID: { nil },
             loadInputGain: { 1.0 },
-            loadInputDevices: { [] },
             saveAPIKey: { _ in XCTFail("Should not rewrite unchanged key") },
             savePreferences: { _, _, gain in savedGain = gain },
-            loadSpellingFixes: { "" },
-            saveSpellingFixes: { savedSpellingFixes = $0 },
-            validateRemotely: { _, _, completion in
-                remoteValidationCalls += 1
-                completion(.invalidKey)
-            }
+            saveSpellingFixes: { savedSpellingFixes = $0 }
         )
 
-        assertSave(
-            controller,
-            request: .init(
+        let result = controller.save(
+            .init(
                 apiKey: "gsk_existing",
-                selectedModelID: "whisper-large-v3",
+                selectedModelID: "whisper-large-v3-turbo",
                 selectedMicrophoneID: nil,
                 inputGain: 2.5,
                 spellingFixes: "Groq: grog"
-            ),
-            equals: .success(())
+            )
         )
-        XCTAssertEqual(remoteValidationCalls, 0)
+
+        assertResult(result, equals: .success(()))
         XCTAssertEqual(savedGain, 2.5)
         XCTAssertEqual(savedSpellingFixes, "Groq: grog")
     }
 
-    private func assertSave(
-        _ controller: SetupConfigurationController,
-        request: SetupSaveRequest,
+    private func assertResult(
+        _ received: Result<Void, SetupSaveError>,
         equals expected: Result<Void, SetupSaveError>,
         file: StaticString = #filePath,
         line: UInt = #line
-    ) {
-        let expectation = expectation(description: "save completes")
-        var received: Result<Void, SetupSaveError>?
-
-        controller.save(request) { result in
-            received = result
-            expectation.fulfill()
-        }
-
-        wait(for: [expectation], timeout: 1)
-        assertResult(received, expected, file: file, line: line)
-    }
-
-    private func assertResult(
-        _ received: Result<Void, SetupSaveError>?,
-        _ expected: Result<Void, SetupSaveError>,
-        file: StaticString,
-        line: UInt
     ) {
         switch (received, expected) {
         case (.success, .success):
@@ -223,7 +163,7 @@ final class SetupConfigurationControllerTests: XCTestCase {
         case (.failure(let receivedError), .failure(let expectedError)):
             XCTAssertEqual(receivedError, expectedError, file: file, line: line)
         default:
-            XCTFail("Expected \(expected), received \(String(describing: received))", file: file, line: line)
+            XCTFail("Expected \(expected), received \(received)", file: file, line: line)
         }
     }
 
@@ -235,7 +175,8 @@ final class SetupConfigurationControllerTests: XCTestCase {
         loadInputDevices: @escaping () -> [AudioDevice] = { [] },
         saveAPIKey: @escaping (String) throws -> Void = { _ in },
         savePreferences: @escaping (String, String?, Float) -> Void = { _, _, _ in },
-        validateRemotely: @escaping SetupConfigurationController.RemoteValidation = { _, _, completion in completion(.networkUnavailable) }
+        loadSpellingFixes: @escaping () -> String = { "" },
+        saveSpellingFixes: @escaping (String) -> Void = { _ in }
     ) -> SetupConfigurationController {
         SetupConfigurationController(
             loadAPIKey: loadAPIKey,
@@ -245,7 +186,8 @@ final class SetupConfigurationControllerTests: XCTestCase {
             loadInputDevices: loadInputDevices,
             saveAPIKey: saveAPIKey,
             savePreferences: savePreferences,
-            validateRemotely: validateRemotely
+            loadSpellingFixes: loadSpellingFixes,
+            saveSpellingFixes: saveSpellingFixes
         )
     }
 }

@@ -44,7 +44,7 @@ Wireless Bluetooth microphones can take a moment to wake on macOS. If the panel 
 
 ## For Developers
 
-The macOS and iOS apps are separate targets in the same generated Xcode project. Platform-specific workflows remain isolated under `Sources/` and `iOS/Sources/`, while product identity and Groq behavior stay coordinated in one repository.
+The macOS (`Sources/`) and iOS (`iOS/Sources/`) apps are separate targets in the same generated Xcode project, both linking the shared local Swift package `Packages/GroqDictateCore` (Groq Whisper client, transcript cleanup, Silero VAD speech check, audio clip/rewrap, spelling fixes, Keychain store, model options, and duration formatting). Platform-specific capture, UI, and storage stay isolated per target.
 
 ### Requirements
 
@@ -57,6 +57,7 @@ The macOS and iOS apps are separate targets in the same generated Xcode project.
 ```bash
 make doctor
 make generate
+make core-test
 make test
 make validate
 make dev
