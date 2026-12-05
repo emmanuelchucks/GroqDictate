@@ -114,6 +114,27 @@ final class TranscriptCleanupTests: XCTestCase {
         XCTAssertEqual(more, "Proceed with what you said is next also and the tests.")
     }
 
+    func testLongOverlapFromNeighbourDoesNotOverwriteEnding() async {
+        let transcript = Self.transcript([
+            (33.34, 39.70, " till now. So I don't know if it's okay for us to upgrade at least these two for"),
+            (39.70, 45.84, " this experiment before worrying about that bigger refactor."),
+        ])
+        let cleaned = await TranscriptCleanup.cleaned(
+            transcript,
+            voicedSeconds: { _ in [5.5] },
+            retranscribe: { _ in " it's okay for us to upgrade at least these two for this experiment before" }
+        )
+        XCTAssertEqual(cleaned, transcript.text, "overlaps longer than five words must be trimmed before comparing word counts")
+        XCTAssertEqual(
+            TranscriptCleanup.trimmingRepeats(
+                of: "and then we ship it to production right away today",
+                before: "",
+                after: "ship it to production right away today and monitor"
+            ),
+            "and then we"
+        )
+    }
+
     /// 17 Nov: Groq wrote "you." over the last 15 s of a 66 s dictation, the
     /// same twice; sent alone, the stretch gave his words back.
     func testAFewWordsOverMuchVoiceAreSentAgain() async {

@@ -9,7 +9,10 @@ public enum AudioClip {
     public static func m4a(from fileURL: URL, range: ClosedRange<Double>) async -> URL? {
         let output = FileManager.default.temporaryDirectory
             .appendingPathComponent("groqdictate-clip-\(UUID().uuidString).m4a")
-        guard let export = AVAssetExportSession(asset: AVURLAsset(url: fileURL), presetName: AVAssetExportPresetAppleM4A)
+        // Precise timing scans VBR frames (FLAC, ADTS AAC) instead of estimating
+        // byte offsets from average bitrate.
+        let asset = AVURLAsset(url: fileURL, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A)
         else { return nil }
         export.outputURL = output
         export.outputFileType = .m4a

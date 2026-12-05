@@ -189,17 +189,18 @@ public enum TranscriptCleanup {
 
     public static func trimmingRepeats(of answer: String, before: String, after: String) -> String {
         var words = answer.split(whereSeparator: \.isWhitespace).map(String.init)
+        var tokenWords = words.map(PhantomPhrases.normalizedWords)
         let previous = PhantomPhrases.normalizedWords(before), next = PhantomPhrases.normalizedWords(after)
-        let key = { (word: String) in PhantomPhrases.normalizedWords(word).joined(separator: " ") }
-        if let count = (1...5).reversed().first(where: { count in
-            count <= words.count && count <= previous.count
-                && words.prefix(count).map(key) == Array(previous.suffix(count))
+        if !words.isEmpty, let count = (1...words.count).reversed().first(where: { count in
+            let flat = tokenWords.prefix(count).flatMap { $0 }
+            return !flat.isEmpty && flat.count <= previous.count && flat == Array(previous.suffix(flat.count))
         }) {
             words.removeFirst(count)
+            tokenWords.removeFirst(count)
         }
-        if let count = (1...5).reversed().first(where: { count in
-            count <= words.count && count <= next.count
-                && words.suffix(count).map(key) == Array(next.prefix(count))
+        if !words.isEmpty, let count = (1...words.count).reversed().first(where: { count in
+            let flat = tokenWords.suffix(count).flatMap { $0 }
+            return !flat.isEmpty && flat.count <= next.count && flat == Array(next.prefix(flat.count))
         }) {
             words.removeLast(count)
         }
