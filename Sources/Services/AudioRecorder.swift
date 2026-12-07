@@ -297,7 +297,10 @@ final class AudioRecorder {
         }
     }
 
-    func cleanup() {
+    /// `audioResolved`: the take was transcribed or deliberately discarded, so
+    /// its saved audio may be pruned once it is old enough. Otherwise (a failed
+    /// take, or one replaced before it was dealt with) the audio is kept.
+    func cleanup(audioResolved: Bool = false) {
         let sessionToCleanup: RecordingSession?
 
         stateLock.lock()
@@ -323,6 +326,9 @@ final class AudioRecorder {
 
         if let sessionToCleanup {
             cleanupSession(sessionToCleanup)
+            if audioResolved {
+                Self.markAudioCapturesResolved(sessionID: sessionToCleanup.id)
+            }
         }
         setLevel(0)
     }
@@ -962,6 +968,10 @@ final class AudioRecorder {
             try FileManager.default.createDirectory(at: capturesDirectory, withIntermediateDirectories: true)
             try? FileManager.default.removeItem(at: destinationURL)
             try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
+            FileManager.default.createFile(
+                atPath: Self.pendingMarkerURL(sessionID: session.id, directory: capturesDirectory).path,
+                contents: nil
+            )
             let bytes = (try? FileManager.default.attributesOfItem(atPath: destinationURL.path)[.size] as? Int) ?? 0
             AppLog.metric(
                 "audio_diagnostic_capture",
@@ -978,6 +988,22 @@ final class AudioRecorder {
         }
     }
 
+    /// Present beside a take's saved audio from its first part until the take
+    /// is transcribed or discarded: while it is there, the audio isn't pruned.
+    static func pendingMarkerURL(sessionID: UUID, directory: URL) -> URL {
+        directory.appendingPathComponent("\(sessionID.uuidString).pending", isDirectory: false)
+    }
+
+    static func markAudioCapturesResolved(
+        sessionID: UUID,
+        directory: URL = AppConstants.Diagnostics.audioCapturesDirectory
+    ) {
+        try? FileManager.default.removeItem(at: pendingMarkerURL(sessionID: sessionID, directory: directory))
+    }
+
+    /// Removes saved audio older than the retention window, but only for takes
+    /// that were transcribed or discarded. A failed or cut-off take keeps its
+    /// audio (its `.pending` marker is still there).
     @discardableResult
     static func pruneExpiredAudioCaptures(
         policy: AudioRetentionPolicy = Config.loadAudioRetention(),
@@ -993,9 +1019,13 @@ final class AudioRecorder {
         ) else {
             return 0
         }
+        let pending = Set(urls.filter { $0.pathExtension == "pending" }.map { $0.deletingPathExtension().lastPathComponent })
         var removed = 0
         for url in urls {
-            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+            // Saved audio is named "<take id>-<part>.<ext>".
+            guard url.pathExtension != "pending",
+                  !pending.contains(String(url.lastPathComponent.prefix(36))),
+                  let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
                   values.isRegularFile == true,
                   let modified = values.contentModificationDate,
                   modified < cutoff

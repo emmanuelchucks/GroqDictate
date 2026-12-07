@@ -545,7 +545,7 @@ private enum QARenderRunner {
             win.applyQAOverrides(permissions: snapshot, meterLevel: 0.62)
             win.appearance = NSAppearance(named: appearanceName)
             win.makeKeyAndOrderFront(nil)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
             if let frameView = win.contentView?.superview {
                 snapView2x(frameView, filename)
             }

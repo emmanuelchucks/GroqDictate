@@ -19,23 +19,25 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("API key") {
+                Section {
                     SecureField("gsk_…", text: $draftAPIKey)
                         .font(.system(.body, design: .monospaced))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                } header: {
+                    Text("API key")
+                } footer: {
                     Text("Stored only in this iPhone's Keychain.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                 }
 
-                Section("Spelling fixes") {
+                Section {
                     TextField(
                         "Groq: grog, grok",
                         text: $draftSpellingFixes,
                         axis: .vertical
                     )
                     .lineLimit(3...12)
+                    .accessibilityLabel("Spelling fixes")
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .onChange(of: draftSpellingFixes) { _, value in
@@ -43,10 +45,10 @@ struct SettingsView: View {
                             draftSpellingFixes = String(value.prefix(SpellingFixes.maximumCharacters))
                         }
                     }
-
+                } header: {
+                    Text("Spelling fixes")
+                } footer: {
                     Text("One per line, e.g. Groq: grog, grok")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                 }
 
                 Section {

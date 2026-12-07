@@ -17,21 +17,26 @@ struct SessionDetailView: View {
         Group {
             if let session {
                 List {
+                    // The transcript is the page, not a card: it sits at the
+                    // screen margin so a long one keeps its full line length.
                     Section {
-                        if session.transcript.isEmpty {
-                            Text(emptyTranscriptText(for: session))
+                        VStack(alignment: .leading, spacing: 10) {
+                            if session.transcript.isEmpty {
+                                Text(emptyTranscriptText(for: session))
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text(model.text(of: session))
+                                    .font(.system(size: 18))
+                                    .lineSpacing(4)
+                                    .textSelection(.enabled)
+                            }
+                            Text("\(SessionDateFormatting.relativeTimestamp(for: session.createdAt)) · \(session.duration.formattedDuration)")
+                                .font(.footnote)
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
-                                .padding(.vertical, 4)
-                        } else {
-                            Text(model.text(of: session))
-                                .font(.system(size: 18))
-                                .lineSpacing(4)
-                                .textSelection(.enabled)
-                                .padding(.vertical, 4)
                         }
-                    } footer: {
-                        Text("\(SessionDateFormatting.relativeTimestamp(for: session.createdAt)) · \(session.duration.formattedDuration)")
-                            .monospacedDigit()
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                     }
 
                     if !session.transcript.isEmpty || session.originalTranscript != nil {

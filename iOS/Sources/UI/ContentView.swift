@@ -9,40 +9,32 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             List {
-                recorderSection
-                    .frame(maxWidth: .infinity)
-                    .frame(height: model.sessions.isEmpty ? 520 : 404)
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-
-                if !model.sessions.isEmpty {
-                    Section {
-                        ForEach(model.sessions) { session in
-                            NavigationLink {
-                                SessionDetailView(sessionID: session.id, model: model)
-                            } label: {
-                                SessionRow(
-                                    session: session,
-                                    text: model.text(of: session),
-                                    liveDuration: session.id == model.currentSessionID ? model.elapsed : nil,
-                                    isOnClipboard: model.isOnClipboard(session.id)
-                                )
-                            }
-                            .swipeActions {
-                                if model.canDelete(session) {
-                                    // Not role: .destructive, which removes the row before the confirmation.
-                                    Button("Delete", systemImage: "trash") { sessionToDelete = session }
-                                        .tint(.red)
-                                }
-                            }
+                ForEach(model.sessions) { session in
+                    NavigationLink {
+                        SessionDetailView(sessionID: session.id, model: model)
+                    } label: {
+                        SessionRow(
+                            session: session,
+                            text: model.text(of: session),
+                            liveDuration: session.id == model.currentSessionID ? model.elapsed : nil,
+                            isOnClipboard: model.isOnClipboard(session.id)
+                        )
+                    }
+                    .swipeActions {
+                        if model.canDelete(session) {
+                            // Not role: .destructive, which removes the row before the confirmation.
+                            Button("Delete", systemImage: "trash") { sessionToDelete = session }
+                                .tint(.red)
                         }
-                    } header: {
-                        Text("Recordings")
                     }
                 }
+                .listSectionSeparator(.hidden, edges: .top)
             }
             .listStyle(.plain)
             .scrollIndicators(.hidden)
+            // The recorder sits at the bottom, under the thumb; the button
+            // stays where it is in every state and the status grows above it.
+            .safeAreaInset(edge: .bottom, spacing: 0) { recorderDock }
             .navigationTitle("GroqDictate")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -72,13 +64,9 @@ struct ContentView: View {
         .tint(.primary)
     }
 
-    private var recorderSection: some View {
+    private var recorderDock: some View {
         let currentStatus = status
         return VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            recordButton
-            Spacer().frame(height: 22)
-
             HStack(spacing: 8) {
                 switch currentStatus.indicator {
                 case .none:
@@ -97,40 +85,43 @@ struct ContentView: View {
             }
             .font(.title3.weight(.semibold))
 
-            Group {
-                if let detail = currentStatus.detail {
-                    if currentStatus.detailIsDuration {
-                        let large = currentStatus.largeDuration
-                        Text(detail)
-                            .font(.system(size: large ? 60 : 28, weight: large ? .light : .regular))
-                            .monospacedDigit()
-                            .foregroundStyle(currentStatus.isRecording ? .primary : .secondary)
-                    } else {
-                        Text(detail)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+            if let detail = currentStatus.detail {
+                if currentStatus.detailIsDuration {
+                    let large = currentStatus.largeDuration
+                    Text(detail)
+                        .font(.system(size: large ? 56 : 24, weight: large ? .light : .regular))
+                        .monospacedDigit()
+                        .foregroundStyle(currentStatus.isRecording ? .primary : .secondary)
+                        .padding(.top, large ? 0 : 4)
                 } else {
-                    Text(" ")
-                        .accessibilityHidden(true)
+                    Text(detail)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.top, 4)
+                        .padding(.horizontal, 20)
                 }
             }
-            .frame(height: 76)
 
-            actionRow
-                .frame(height: 50)
-            Spacer(minLength: 0)
+            actionRow(currentStatus.action)
+
+            recordButton(currentStatus.button)
+                .padding(.top, 6)
         }
+        .padding(.top, 16)
+        .frame(maxWidth: .infinity)
+        .background(Color(.systemBackground))
+        .overlay(alignment: .top) { Divider() }
+        .animation(.snappy(duration: 0.25), value: currentStatus.shape)
     }
 
-    private var recordButton: some View {
+    private func recordButton(_ look: RecorderStatus.Button) -> some View {
         Button {
             model.toggleRecording()
         } label: {
             ZStack {
-                switch model.lifecycle {
-                case .recording:
+                switch look {
+                case .stop:
                     Circle()
                         .stroke(EmberTheme.live.opacity(0.35), lineWidth: 1.5)
                         .frame(width: 158, height: 158)
@@ -140,7 +131,7 @@ struct ContentView: View {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(.white)
                         .frame(width: 42, height: 42)
-                case .interrupted:
+                case .stopPaused:
                     Circle()
                         .fill(Color(.secondarySystemBackground))
                         .frame(width: 130, height: 130)
@@ -150,7 +141,7 @@ struct ContentView: View {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(.primary)
                         .frame(width: 42, height: 42)
-                default:
+                case .start:
                     Circle()
                         .fill(Color(.secondarySystemBackground))
                         .frame(width: 130, height: 130)
@@ -164,82 +155,69 @@ struct ContentView: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(showsStop ? "Stop recording" : "Start recording")
+        .accessibilityLabel(model.lifecycle.presentsActiveControls ? "Stop recording" : "Start recording")
     }
 
-    private var actionRow: some View {
-        ZStack {
-            if model.lifecycle.showsResume {
-                Button {
-                    model.resume()
-                } label: {
-                    Label(IOSAppStrings.Recording.resume, systemImage: "play.fill")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 8)
-                }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .tint(EmberTheme.needFill)
-            } else if let session = model.stoppedSession, session.state == .failed, model.canRetry(session) {
-                Button {
-                    model.retry(session.id)
-                } label: {
-                    Label(IOSAppStrings.Transcription.retry, systemImage: "arrow.clockwise")
-                        .padding(.horizontal, 6)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .tint(.primary)
-            } else {
-                Color.clear
+    @ViewBuilder private func actionRow(_ action: RecorderStatus.Action?) -> some View {
+        switch action {
+        case .resume:
+            Button {
+                model.resume()
+            } label: {
+                Label(IOSAppStrings.Recording.resume, systemImage: "play.fill")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 8)
             }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .tint(EmberTheme.needFill)
+            .padding(.top, 10)
+        case .retry(let sessionID):
+            Button {
+                model.retry(sessionID)
+            } label: {
+                Label(IOSAppStrings.Transcription.retry, systemImage: "arrow.clockwise")
+                    .padding(.horizontal, 6)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .tint(.primary)
+            .padding(.top, 10)
+        case nil:
+            EmptyView()
         }
     }
 
-    private var showsStop: Bool { model.lifecycle.presentsActiveControls }
-
-    private struct Status {
-        enum Indicator {
-            case none, checkmark, paused, warning, spinner
+    private var status: RecorderStatus {
+        #if DEBUG
+        if let forced = RecorderStatus.forced(UserDefaults.standard.string(forKey: "qa-recorder")) {
+            return forced
         }
-
-        var title: String
-        var indicator: Indicator = .none
-        var detail: String?
-        var detailIsDuration = false
-        var largeDuration = false
-        var isRecording = false
-        var isIdle = false
-
-        var titleStyle: AnyShapeStyle {
-            if isRecording { return AnyShapeStyle(EmberTheme.live) }
-            if isIdle { return AnyShapeStyle(.secondary) }
-            return AnyShapeStyle(.primary)
-        }
-    }
-
-    private var status: Status {
+        #endif
         let timer = model.elapsed.formattedDuration
         switch model.lifecycle {
         case .recording:
-            return Status(
+            return RecorderStatus(
                 title: IOSAppStrings.Recording.recording,
                 detail: timer,
                 detailIsDuration: true,
                 largeDuration: true,
-                isRecording: true
+                isRecording: true,
+                button: .stop
             )
         case .interrupted:
-            return Status(
+            return RecorderStatus(
                 title: IOSAppStrings.Recording.paused,
                 indicator: .paused,
                 detail: timer,
                 detailIsDuration: true,
-                largeDuration: true
+                largeDuration: true,
+                button: .stopPaused,
+                action: .resume
             )
         case .resuming:
-            return Status(
+            return RecorderStatus(
                 title: IOSAppStrings.Recording.resuming,
                 indicator: .spinner,
                 detail: timer,
@@ -250,42 +228,112 @@ struct ContentView: View {
             break
         }
         guard let session = model.stoppedSession else {
-            return Status(title: IOSAppStrings.Recording.ready, isIdle: true)
+            return RecorderStatus(title: IOSAppStrings.Recording.ready, isIdle: true)
         }
         let duration = session.duration.formattedDuration
         switch session.state {
         case .processing, .recording, .interrupted:
-            return Status(
+            return RecorderStatus(
                 title: IOSAppStrings.Recording.transcribing,
                 indicator: .spinner,
                 detail: duration,
                 detailIsDuration: true
             )
         case .complete where session.transcript.isEmpty:
-            return Status(
+            return RecorderStatus(
                 title: IOSAppStrings.Errors.noSpeechDetected,
                 detail: duration,
                 detailIsDuration: true
             )
         case .complete where model.copiedSessionID == session.id:
-            return Status(
+            return RecorderStatus(
                 title: IOSAppStrings.Recording.copied,
                 indicator: .checkmark,
                 detail: duration,
                 detailIsDuration: true
             )
         case .complete:
-            return Status(title: IOSAppStrings.Recording.ready, isIdle: true)
+            return RecorderStatus(title: IOSAppStrings.Recording.ready, isIdle: true)
         case .failed:
             let reason = session.segments.first { $0.state == .failed }?.lastError
-            return Status(
+            return RecorderStatus(
                 title: IOSAppStrings.Recording.notTranscribed,
                 indicator: .warning,
                 detail: reason ?? duration,
-                detailIsDuration: reason == nil
+                detailIsDuration: reason == nil,
+                action: model.canRetry(session) ? .retry(session.id) : nil
             )
         }
     }
+}
+
+/// Everything the recorder dock shows, so the dock draws one value.
+private struct RecorderStatus {
+    enum Indicator {
+        case none, checkmark, paused, warning, spinner
+    }
+
+    enum Button {
+        case start, stop, stopPaused
+    }
+
+    enum Action {
+        case resume
+        case retry(UUID)
+    }
+
+    var title: String
+    var indicator: Indicator = .none
+    var detail: String?
+    var detailIsDuration = false
+    var largeDuration = false
+    var isRecording = false
+    var isIdle = false
+    var button: Button = .start
+    var action: Action?
+
+    /// What decides the dock's height, so only those changes animate.
+    var shape: [Bool] { [detail != nil, detailIsDuration, largeDuration, action != nil] }
+
+    var titleStyle: AnyShapeStyle {
+        if isRecording { return AnyShapeStyle(EmberTheme.live) }
+        if isIdle { return AnyShapeStyle(.secondary) }
+        return AnyShapeStyle(.primary)
+    }
+
+    #if DEBUG
+    /// A fixed state for screenshots where there is no microphone:
+    /// launch with `-qa-recorder recording|paused|transcribing|copied|failed`.
+    static func forced(_ name: String?) -> RecorderStatus? {
+        switch name {
+        case "recording":
+            return RecorderStatus(
+                title: IOSAppStrings.Recording.recording, detail: "1:07", detailIsDuration: true,
+                largeDuration: true, isRecording: true, button: .stop
+            )
+        case "paused":
+            return RecorderStatus(
+                title: IOSAppStrings.Recording.paused, indicator: .paused, detail: "1:07", detailIsDuration: true,
+                largeDuration: true, button: .stopPaused, action: .resume
+            )
+        case "transcribing":
+            return RecorderStatus(
+                title: IOSAppStrings.Recording.transcribing, indicator: .spinner, detail: "1:07", detailIsDuration: true
+            )
+        case "copied":
+            return RecorderStatus(
+                title: IOSAppStrings.Recording.copied, indicator: .checkmark, detail: "1:07", detailIsDuration: true
+            )
+        case "failed":
+            return RecorderStatus(
+                title: IOSAppStrings.Recording.notTranscribed, indicator: .warning, detail: "Check connection",
+                action: .retry(UUID())
+            )
+        default:
+            return nil
+        }
+    }
+    #endif
 }
 
 private struct SessionRow: View {

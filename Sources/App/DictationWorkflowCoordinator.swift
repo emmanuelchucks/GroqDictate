@@ -691,7 +691,7 @@ final class DictationWorkflowCoordinator {
             return
         }
 
-        recorder.cleanup()
+        recorder.cleanup(audioResolved: true)
         sessionParts = []
         recordingFinished = false
         pasteText(SpellingFixes(loadSpellingFixes()).apply(to: assembled))
@@ -888,7 +888,10 @@ final class DictationWorkflowCoordinator {
         )
         recorder.setRecordingReadyHandler(nil)
         recorder.setPartReadyHandler(nil)
-        recorder.cleanup()
+        // Dismissing an error leaves the take untranscribed, so its saved audio stays.
+        var leavesFailedTake = false
+        if case .error = state { leavesFailedTake = true }
+        recorder.cleanup(audioResolved: !leavesFailedTake)
         sessionParts = []
         recordingFinished = false
         recordingStartedAt = nil

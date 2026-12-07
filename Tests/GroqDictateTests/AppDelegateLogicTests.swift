@@ -229,4 +229,32 @@ final class AppDelegateLogicTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: oldFile.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: recentFile.path))
     }
+
+    func testPruneKeepsAudioOfATakeThatWasNeverTranscribed() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let now = Date()
+        let old = now.addingTimeInterval(-20 * 24 * 60 * 60)
+
+        let failedTake = UUID()
+        let doneTake = UUID()
+        let failedAudio = dir.appendingPathComponent("\(failedTake.uuidString)-upload-0.flac")
+        let doneAudio = dir.appendingPathComponent("\(doneTake.uuidString)-upload-0.flac")
+        let marker = AudioRecorder.pendingMarkerURL(sessionID: failedTake, directory: dir)
+        for url in [failedAudio, doneAudio, marker] {
+            try Data("x".utf8).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
+        }
+
+        XCTAssertEqual(AudioRecorder.pruneExpiredAudioCaptures(policy: .days14, directory: dir, now: now), 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: failedAudio.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: doneAudio.path))
+
+        // Once the take is transcribed or discarded, its audio ages out like any other.
+        AudioRecorder.markAudioCapturesResolved(sessionID: failedTake, directory: dir)
+        XCTAssertEqual(AudioRecorder.pruneExpiredAudioCaptures(policy: .days14, directory: dir, now: now), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: failedAudio.path))
+    }
 }
