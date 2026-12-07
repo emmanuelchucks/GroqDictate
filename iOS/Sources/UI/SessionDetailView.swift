@@ -5,6 +5,7 @@ struct SessionDetailView: View {
     @ObservedObject var model: GroqDictateAppModel
     @State private var audioURLs: [String: URL] = [:]
     @State private var audioSizes: [String: Int64] = [:]
+    @State private var loadedAudio = false
     @State private var copiedTranscript = false
     @State private var copiedOriginal = false
     @State private var confirmingDelete = false
@@ -150,6 +151,7 @@ struct SessionDetailView: View {
                     }
                     audioURLs = values
                     audioSizes = sizes
+                    loadedAudio = true
                 }
             } else {
                 ContentUnavailableView("Recording unavailable", systemImage: "waveform.slash")
@@ -164,6 +166,9 @@ struct SessionDetailView: View {
         if let bytes = audioSizes[take.fileName], bytes > 0 {
             let formattedSize = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
             return "\(duration) · \(formattedSize)"
+        }
+        if loadedAudio && take.state == .complete && audioURLs[take.fileName] == nil {
+            return take.duration > 0 ? "\(duration) · Audio cleared" : "Audio cleared"
         }
         return take.duration > 0 ? duration : nil
     }

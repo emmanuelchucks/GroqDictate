@@ -6,12 +6,14 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draftAPIKey: String
     @State private var draftSpellingFixes: String
+    @State private var draftAudioRetention: AudioRetentionPolicy
     @State private var saveError: String?
 
     init(model: GroqDictateAppModel) {
         self.model = model
         _draftAPIKey = State(initialValue: model.apiKey)
         _draftSpellingFixes = State(initialValue: model.spellingFixesText)
+        _draftAudioRetention = State(initialValue: model.audioRetention)
     }
 
     var body: some View {
@@ -48,6 +50,18 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Picker("Keep audio", selection: $draftAudioRetention) {
+                        ForEach(AudioRetentionPolicy.allCases, id: \.self) { policy in
+                            Text(policy.title).tag(policy)
+                        }
+                    }
+                } header: {
+                    Text("Audio")
+                } footer: {
+                    Text("Completed recordings remove their audio after this; transcripts stay. Unfinished or failed recordings keep their audio.")
+                }
+
+                Section {
                     LabeledContent("Build", value: Self.build)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -63,7 +77,8 @@ struct SettingsView: View {
                     Button("Save") {
                         saveError = model.saveSettings(
                             apiKey: draftAPIKey,
-                            spellingFixes: draftSpellingFixes
+                            spellingFixes: draftSpellingFixes,
+                            audioRetention: draftAudioRetention
                         )
                         if saveError == nil { dismiss() }
                     }
@@ -94,5 +109,6 @@ struct SettingsView: View {
     private var hasChanges: Bool {
         draftAPIKey.trimmingCharacters(in: .whitespacesAndNewlines) != model.apiKey
             || draftSpellingFixes.trimmingCharacters(in: .whitespacesAndNewlines) != model.spellingFixesText
+            || draftAudioRetention != model.audioRetention
     }
 }

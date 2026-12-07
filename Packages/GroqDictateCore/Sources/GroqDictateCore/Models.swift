@@ -152,3 +152,39 @@ public enum TranscriptionPrompt {
         return String(suffix[suffix.index(after: space)...])
     }
 }
+
+/// How long compressed audio is kept on device once a recording's transcript is
+/// complete. Failed or unfinished recordings always keep their audio.
+public enum AudioRetentionPolicy: String, CaseIterable, Equatable, Sendable {
+    case days14
+    case days30
+    case forever
+
+    public static let defaultPolicy: AudioRetentionPolicy = .days14
+    public static let userDefaultsKey = "audio-retention-policy"
+
+    public var title: String {
+        switch self {
+        case .days14: return "14 days"
+        case .days30: return "30 days"
+        case .forever: return "Forever"
+        }
+    }
+
+    public var days: Int? {
+        switch self {
+        case .days14: return 14
+        case .days30: return 30
+        case .forever: return nil
+        }
+    }
+
+    public func cutoffDate(relativeTo now: Date = Date()) -> Date? {
+        guard let days else { return nil }
+        return now.addingTimeInterval(-TimeInterval(days) * 24 * 60 * 60)
+    }
+
+    public static func resolved(_ storedValue: String?) -> AudioRetentionPolicy {
+        storedValue.flatMap(AudioRetentionPolicy.init(rawValue:)) ?? defaultPolicy
+    }
+}

@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppLog.audit("application did finish launching", category: .app)
         logRuntimeEnvironment()
         repairLaunchAtLoginRegistrationIfNeeded()
+        AudioRecorder.pruneExpiredAudioCaptures()
         shellCoordinator.installMenus()
         wirePanelActions()
         wireFocusTracking()
@@ -217,6 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             handleSave: { [weak self] returnApp in
                 guard let self else { return }
                 self.applyConfig()
+                AudioRecorder.pruneExpiredAudioCaptures()
                 if self.workflow.retryAfterSettingsSaveIfNeeded() {
                     self.bootstrapCoordinator.prepareForRuntimeUse(reactivateAppAfterBootstrap: false)
                 } else {

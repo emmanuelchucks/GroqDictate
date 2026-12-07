@@ -69,6 +69,16 @@ struct Config: Sendable {
         UserDefaults.standard.set(text, forKey: DefaultsKey.spellingFixes)
     }
 
+    static func loadAudioRetention() -> AudioRetentionPolicy {
+        AudioRetentionPolicy.resolved(
+            UserDefaults.standard.string(forKey: AudioRetentionPolicy.userDefaultsKey)
+        )
+    }
+
+    static func saveAudioRetention(_ policy: AudioRetentionPolicy) {
+        UserDefaults.standard.set(policy.rawValue, forKey: AudioRetentionPolicy.userDefaultsKey)
+    }
+
     static var hasAPIKey: Bool {
         guard let key = keychain.load(account: KeychainKey.apiKey) else { return false }
         return !key.isEmpty

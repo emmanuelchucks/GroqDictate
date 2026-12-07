@@ -203,4 +203,30 @@ final class AppDelegateLogicTests: XCTestCase {
             )
         )
     }
+
+    func testPruneExpiredAudioCaptures_removesOnlyExpiredFilesUnderPolicy() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gd-prune-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let now = Date()
+        let oldFile = dir.appendingPathComponent("old-upload-0.flac")
+        let recentFile = dir.appendingPathComponent("recent-upload-0.flac")
+        try Data([1, 2, 3]).write(to: oldFile)
+        try Data([4, 5, 6]).write(to: recentFile)
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-20 * 24 * 60 * 60)],
+            ofItemAtPath: oldFile.path
+        )
+
+        // Forever removes nothing.
+        XCTAssertEqual(AudioRecorder.pruneExpiredAudioCaptures(policy: .forever, directory: dir, now: now), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: oldFile.path))
+
+        // 14 days removes oldFile and keeps recentFile.
+        XCTAssertEqual(AudioRecorder.pruneExpiredAudioCaptures(policy: .days14, directory: dir, now: now), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldFile.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recentFile.path))
+    }
 }

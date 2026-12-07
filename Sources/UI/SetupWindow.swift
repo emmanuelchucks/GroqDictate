@@ -1,6 +1,7 @@
 import AudioToolbox
 import Cocoa
 import CoreAudio
+import GroqDictateCore
 import os
 
 private enum EmberSettingsPalette {
@@ -314,6 +315,7 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
     private let micMeter = SettingsMicMeterView()
     private let gainSlider = NSSlider()
     private let gainLabel = NSTextField(labelWithString: "1.0×")
+    private let retentionPopup = NSPopUpButton()
     private let spellingFixesScroll = NSTextView.scrollableTextView()
     private var spellingFixesView: NSTextView { spellingFixesScroll.documentView as! NSTextView }
 
@@ -504,12 +506,23 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         gainControl.spacing = 8
         gainControl.translatesAutoresizingMaskIntoConstraints = false
 
+        for (index, policy) in AudioRetentionPolicy.allCases.enumerated() {
+            retentionPopup.addItem(withTitle: policy.title)
+            retentionPopup.item(at: index)?.representedObject = policy.rawValue
+            if policy == initialState.audioRetention { retentionPopup.selectItem(at: index) }
+        }
+        retentionPopup.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        retentionPopup.target = self
+        retentionPopup.action = #selector(retentionChanged)
+
         let audioCard = SettingsGroupCard()
         audioCard.addRow(makeLabeledRow(title: AppStrings.Setup.micLabel, control: micPopup))
         _ = audioCard.addDivider()
         audioCard.addRow(makeLabeledRow(title: AppStrings.Setup.levelLabel, control: micMeter))
         _ = audioCard.addDivider()
         audioCard.addRow(makeLabeledRow(title: AppStrings.Setup.inputGainLabel, control: gainControl))
+        _ = audioCard.addDivider()
+        audioCard.addRow(makeLabeledRow(title: AppStrings.Setup.keepAudioLabel, control: retentionPopup))
         root.addArrangedSubview(audioCard)
 
         // Group 3: Spelling Fixes
@@ -756,6 +769,7 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         let selectedModel = (modelPopup.selectedItem?.representedObject as? String) ?? Config.DefaultValue.model
         let selectedMic = selectedMicrophoneUID()
         let currentGain = Float(gainSlider.doubleValue)
+        let selectedRetention = selectedAudioRetention()
         let trimmedFixes = spellingFixesView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let initialFixes = initialState.spellingFixes.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -763,6 +777,7 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
             || selectedModel != initialState.selectedModelID
             || selectedMic != initialState.selectedMicrophoneID
             || abs(currentGain - initialState.inputGain) >= 0.05
+            || selectedRetention != initialState.audioRetention
             || trimmedFixes != initialFixes
     }
 
@@ -847,6 +862,10 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         }
     }
 
+    private func selectedAudioRetention() -> AudioRetentionPolicy {
+        AudioRetentionPolicy.resolved(retentionPopup.selectedItem?.representedObject as? String)
+    }
+
     private func fitWindowToContent() {
         guard let content = contentView else { return }
         content.layoutSubtreeIfNeeded()
@@ -869,6 +888,10 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         let gain = Float(gainSlider.doubleValue)
         gainLabel.stringValue = String(format: "%.1f×", gain)
         micPreview?.inputGain = gain
+        updateSaveButtonEnabled()
+    }
+
+    @objc private func retentionChanged() {
         updateSaveButtonEnabled()
     }
 
@@ -916,7 +939,8 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
             selectedModelID: (modelPopup.selectedItem?.representedObject as? String) ?? Config.DefaultValue.model,
             selectedMicrophoneID: selectedMicrophoneUID(),
             inputGain: Float(gainSlider.doubleValue),
-            spellingFixes: spellingFixesView.string
+            spellingFixes: spellingFixesView.string,
+            audioRetention: selectedAudioRetention()
         )
 
         switch configurationController.save(request) {

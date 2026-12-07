@@ -212,6 +212,32 @@ actor SessionStore {
         fileHasContent(audioURL(sessionID: sessionID, fileName: fileName))
     }
 
+    /// Removes audio files for completed sessions older than `cutoff`, keeping
+    /// `session.json` and transcripts intact. Unfinished, failed, or active
+    /// sessions keep their audio untouched.
+    @discardableResult
+    func pruneExpiredAudio(olderThan cutoff: Date, skipping activeIDs: Set<UUID> = []) throws -> Int {
+        let sessions = try loadAll()
+        var removedCount = 0
+        for session in sessions {
+            guard session.state == .complete,
+                  session.pendingCount == 0,
+                  !activeIDs.contains(session.id),
+                  session.createdAt < cutoff,
+                  session.updatedAt < cutoff
+            else { continue }
+            for fileName in Set(session.segments.map(\.fileName)) {
+                let url = audioURL(sessionID: session.id, fileName: fileName)
+                guard fileManager.fileExists(atPath: url.path) else { continue }
+                try? fileManager.removeItem(at: url)
+                if !fileManager.fileExists(atPath: url.path) {
+                    removedCount += 1
+                }
+            }
+        }
+        return removedCount
+    }
+
     private nonisolated func directory(for id: UUID) -> URL {
         rootURL.appendingPathComponent(id.uuidString, isDirectory: true)
     }

@@ -18,17 +18,52 @@ public enum PhantomPhrases {
         "i'm not sure",
     ]
 
+    /// Single words and short fillers Whisper writes over long pauses (e.g.
+    /// "um um um", "you you you", "Silence.", "So.", or "Thank you so").
+    /// Unlike `list`, these are never stripped from the edge of a resent clip
+    /// and never trigger a resend when real short voice is underneath them —
+    /// they are removed only when `SpeechCheck` hears zero speech.
+    public static let pauseFillers: [String] = [
+        "um",
+        "uh",
+        "hmm",
+        "so",
+        "you",
+        "silence",
+        "thank",
+        "thanks",
+        "all right",
+        "alright",
+    ]
+
     private static let phrases: [[String]] = list.map { $0.split(separator: " ").map(String.init) }
+    private static let fillerPhrases: [[String]] = (list + pauseFillers).map { $0.split(separator: " ").map(String.init) }
 
     /// True when the text is nothing but listed phrases (any number, in any
     /// order) or nothing but punctuation.
     public static func matchesWhole(_ text: String) -> Bool {
+        matches(text, using: phrases)
+    }
+
+    /// True when the text is nothing but listed phantom phrases and/or pause
+    /// fillers (e.g. "um", "uh um um", "Thank you so", "you you you", "Silence.").
+    public static func matchesPauseFiller(_ text: String) -> Bool {
+        let words = normalizedWords(text)
+        guard !words.isEmpty else { return false }
+        return matches(words: words, using: fillerPhrases)
+    }
+
+    private static func matches(_ text: String, using vocabulary: [[String]]) -> Bool {
         let words = normalizedWords(text)
         guard !words.isEmpty else { return true }
+        return matches(words: words, using: vocabulary)
+    }
+
+    private static func matches(words: [String], using vocabulary: [[String]]) -> Bool {
         var covered = [Bool](repeating: false, count: words.count + 1)
         covered[0] = true
         for i in 0..<words.count where covered[i] {
-            for phrase in phrases where i + phrase.count <= words.count
+            for phrase in vocabulary where i + phrase.count <= words.count
                 && Array(words[i..<(i + phrase.count)]) == phrase {
                 covered[i + phrase.count] = true
             }
@@ -62,13 +97,26 @@ public enum PhantomPhrases {
     }
 
     /// Lowercased words without punctuation. Whisper's misspelt "thank"
-    /// (Tthank, T'hank, Tchank, Ttank) reads as "thank".
+    /// (Tthank, T'hank, Tchank, Ttank, Thhank) reads as "thank", and elongated
+    /// fillers (umm, uhh, hmmm) collapse to their base word.
     public static func normalizedWords(_ text: String) -> [String] {
         let lowered = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
         let spaced = String(lowered.map { $0.isLetter || $0.isNumber || $0 == "'" ? $0 : " " })
         return spaced.split(separator: " ").map { word in
             let trimmed = String(word).trimmingCharacters(in: CharacterSet(charactersIn: "'"))
-            return trimmed.range(of: "^t+'?[ct]?h?ank$", options: .regularExpression) != nil ? "thank" : trimmed
+            if trimmed.range(of: "^t+'?(?:t|ch?|h+)ank$", options: .regularExpression) != nil {
+                return "thank"
+            }
+            if trimmed.range(of: "^u+m+$", options: .regularExpression) != nil {
+                return "um"
+            }
+            if trimmed.range(of: "^u+h+$", options: .regularExpression) != nil {
+                return "uh"
+            }
+            if trimmed.range(of: "^h+m+$", options: .regularExpression) != nil {
+                return "hmm"
+            }
+            return trimmed
         }.filter { !$0.isEmpty }
     }
 }
@@ -83,6 +131,17 @@ public enum TranscriptCleanup {
             let text = segments[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
             return !segments[index].text.isEmpty
                 && (PhantomPhrases.matchesWhole(text) || (text.count >= 20 && prompt.contains(text)))
+        }
+    }
+
+    /// Indexes of segments whose whole text is pause fillers (or mixes of
+    /// phantom phrases and fillers) that aren't already stock phantom phrases.
+    public static func fillerCandidates(in segments: [TranscriptSegment], prompt: String = "") -> [Int] {
+        let stock = Set(candidates(in: segments, prompt: prompt))
+        return segments.indices.filter { index in
+            guard !stock.contains(index) else { return false }
+            let text = segments[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !text.isEmpty && PhantomPhrases.matchesPauseFiller(text)
         }
     }
 
@@ -129,9 +188,11 @@ public enum TranscriptCleanup {
         var segments = filling(gapsIn: transcript.segments, duration: transcript.duration)
         guard text(of: segments, removing: []) == transcript.text else { return transcript.text }
         let removable = Set(candidates(in: segments, prompt: prompt))
+        let fillers = Set(fillerCandidates(in: segments, prompt: prompt))
+        let silenceRemovable = removable.union(fillers)
         let checked = segments.indices.filter { index in
             let segment = segments[index]
-            return removable.contains(index) || hasFewWords(segment, voicedSeconds: segment.end - segment.start)
+            return silenceRemovable.contains(index) || hasFewWords(segment, voicedSeconds: segment.end - segment.start)
         }
         guard !checked.isEmpty else { return transcript.text }
         let ranges = checked.map { index in
@@ -139,7 +200,7 @@ public enum TranscriptCleanup {
             return (segments[index].start - margin)...(max(segments[index].start, segments[index].end) + margin)
         }
         guard let voice = await voicedSeconds(ranges), voice.count == checked.count else { return transcript.text }
-        var removed = Set(zip(checked, voice).filter { removable.contains($0.0) && $0.1 == 0 }.map(\.0))
+        var removed = Set(zip(checked, voice).filter { silenceRemovable.contains($0.0) && $0.1 == 0 }.map(\.0))
         let resend = zip(checked, voice).filter { index, seconds in
             removable.contains(index) ? seconds > 0 : hasFewWords(segments[index], voicedSeconds: seconds)
         }

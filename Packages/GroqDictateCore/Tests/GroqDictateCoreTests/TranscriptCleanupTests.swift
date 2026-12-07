@@ -17,6 +17,46 @@ final class TranscriptCleanupTests: XCTestCase {
         }
     }
 
+    func testPauseFillersMatchSilenceCandidatesWithoutCatchingRealSpeech() {
+        for filler in [
+            "um", " uh um um um", "ummm", "Thank you so", "Thank you um",
+            "you you you you you", "Silence.", "So.", "so so", "All right.",
+            "Thank you Thank Thank you Thanks Thhank you"
+        ] {
+            XCTAssertTrue(PhantomPhrases.matchesPauseFiller(filler), filler)
+        }
+        for real in [
+            "So I think we should ship.", "Thank you for the fix.", "Well done",
+            "Okay.", "Tank.", ""
+        ] {
+            XCTAssertFalse(PhantomPhrases.matchesPauseFiller(real), real)
+        }
+    }
+
+    func testPauseFillersAreRemovedOverSilenceAndPreservedOverRealVoice() async {
+        let transcript = Self.transcript([
+            (0, 4, " That is the nuance I will add."),
+            (10, 35, " um"),
+            (40, 65, " Thank you so"),
+            (70, 95, " you you you you you"),
+            (100, 101.2, " So."),
+            (102, 115, " Silence."),
+            (116, 120, " Well done."),
+        ])
+        let cleaned = await TranscriptCleanup.cleaned(
+            transcript,
+            voicedSeconds: { ranges in
+                // Every silence filler has 0 s voice except real spoken "So." (100...101.2) which has 0.6 s.
+                ranges.map { $0.lowerBound >= 99.9 && $0.upperBound <= 101.5 ? 0.6 : 0.0 }
+            },
+            retranscribe: { _ in
+                XCTFail("Short real 'So.' over voice should stay untouched without resending")
+                return nil
+            }
+        )
+        XCTAssertEqual(cleaned, "That is the nuance I will add. So. Well done.")
+    }
+
     func testAPromptEchoIsACandidateButAShortReplyIsNot() {
         let prompt = "and that is how we ship the release."
         let segments = [

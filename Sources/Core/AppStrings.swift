@@ -66,6 +66,7 @@ enum AppStrings {
         static let micLabel = "Microphone"
         static let levelLabel = "Level"
         static let inputGainLabel = "Input gain"
+        static let keepAudioLabel = "Keep audio"
         static let spellingFixesLabel = "Spelling fixes"
         static let spellingFixesSublabel = "One per line"
         static let spellingFixesHint = "One per line, e.g. Groq: grog, grok"

@@ -15,6 +15,7 @@ final class GroqDictateAppModel: ObservableObject {
     @Published private(set) var apiKey: String
     @Published private(set) var spellingFixesText: String
     @Published private(set) var spellingFixes: SpellingFixes
+    @Published private(set) var audioRetention: AudioRetentionPolicy
     @Published private(set) var stoppedSessionID: UUID?
     @Published private(set) var copiedSessionID: UUID?
     @Published private var clipboardCopy: ClipboardCopy?
@@ -56,6 +57,9 @@ final class GroqDictateAppModel: ObservableObject {
         let fixesText = UserDefaults.standard.string(forKey: Self.spellingFixesDefaultsKey) ?? ""
         spellingFixesText = fixesText
         spellingFixes = SpellingFixes(fixesText)
+        audioRetention = AudioRetentionPolicy.resolved(
+            UserDefaults.standard.string(forKey: AudioRetentionPolicy.userDefaultsKey)
+        )
         pendingClipboardCopy = PendingClipboardCopy.load(from: .standard, key: Self.pendingClipboardCopyDefaultsKey)
         capture.onInterruption = { [weak self] event in
             self?.handleInterruption(event)
@@ -88,7 +92,11 @@ final class GroqDictateAppModel: ObservableObject {
         }
     }
 
-    func saveSettings(apiKey: String, spellingFixes: String) -> String? {
+    func saveSettings(
+        apiKey: String,
+        spellingFixes: String,
+        audioRetention: AudioRetentionPolicy? = nil
+    ) -> String? {
         do {
             let normalizedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if normalizedKey != self.apiKey {
@@ -99,6 +107,11 @@ final class GroqDictateAppModel: ObservableObject {
             self.apiKey = normalizedKey
             spellingFixesText = fixesText
             self.spellingFixes = SpellingFixes(fixesText)
+            if let audioRetention {
+                UserDefaults.standard.set(audioRetention.rawValue, forKey: AudioRetentionPolicy.userDefaultsKey)
+                self.audioRetention = audioRetention
+                Task { await self.pruneExpiredAudioIfNeeded() }
+            }
             retryAll()
             return nil
         } catch {
@@ -239,10 +252,17 @@ final class GroqDictateAppModel: ObservableObject {
             sessions = capture.isRecording
                 ? try await store.loadAll()
                 : try await store.recoverInterruptedSessions()
+            await pruneExpiredAudioIfNeeded()
             if !apiKey.isEmpty { retryAll() }
         } catch {
             errorMessage = "Saved recordings could not be loaded"
         }
+    }
+
+    private func pruneExpiredAudioIfNeeded() async {
+        guard let cutoff = audioRetention.cutoffDate() else { return }
+        let activeIDs: Set<UUID> = currentSessionID.map { [$0] } ?? []
+        _ = try? await store.pruneExpiredAudio(olderThan: cutoff, skipping: activeIDs)
     }
 
     private func startSession(requestPermission: Bool = true) async {

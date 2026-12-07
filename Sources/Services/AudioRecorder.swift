@@ -1,6 +1,7 @@
 import AudioToolbox
 import CoreAudio
 import Foundation
+import GroqDictateCore
 import os
 
 struct AudioDevice {
@@ -563,12 +564,11 @@ final class AudioRecorder {
             values: ["part_index": String(part.index)]
         )
         DispatchQueue.global(qos: .userInitiated).async {
-            self.preserveDiagnosticAudioIfNeeded(session: part.session, sourceURL: part.wavURL, phase: "capture-\(part.index)")
             let outputURL = self.audioPreprocessor.processRecording(
                 wavURL: part.wavURL,
                 compressedOutputURL: part.flacURL
             )
-            self.preserveDiagnosticAudioIfNeeded(session: part.session, sourceURL: outputURL, phase: "upload-\(part.index)")
+            self.preserveCompressedAudio(session: part.session, sourceURL: outputURL, phase: "upload-\(part.index)")
             DispatchQueue.main.async {
                 let handler: ((RecordedPart) -> Void)? = self.stateLock.withLock {
                     guard self.currentSession?.id == part.session.id else { return nil }
@@ -593,7 +593,7 @@ final class AudioRecorder {
                 wavURL: wavURL,
                 compressedOutputURL: flacURL
             )
-            self.preserveDiagnosticAudioIfNeeded(session: session, sourceURL: outputURL, phase: "upload-\(index)")
+            self.preserveCompressedAudio(session: session, sourceURL: outputURL, phase: "upload-\(index)")
             group.notify(queue: .main) {
                 completion(RecordedPart(index: index, fileURL: outputURL))
             }
@@ -873,11 +873,6 @@ final class AudioRecorder {
                 }
                 return
             }
-            preserveDiagnosticAudioIfNeeded(
-                session: session,
-                sourceURL: session.wavURL(forPart: finalPartIndex),
-                phase: "capture-\(finalPartIndex)"
-            )
             if let completion {
                 postProcessFinalPart(for: session, index: finalPartIndex, group: group, completion: completion)
             }
@@ -955,13 +950,11 @@ final class AudioRecorder {
         )
     }
 
-    private func preserveDiagnosticAudioIfNeeded(session: RecordingSession, sourceURL: URL, phase: String) {
-        guard AppConstants.Diagnostics.preserveAudioEnabled else { return }
+    private func preserveCompressedAudio(session: RecordingSession, sourceURL: URL, phase: String) {
         guard FileManager.default.fileExists(atPath: sourceURL.path) else { return }
 
-        let capturesDirectory = AppConstants.Diagnostics.diagnosticsDirectory
-            .appendingPathComponent("AudioCaptures", isDirectory: true)
-        let fileExtension = sourceURL.pathExtension.isEmpty ? "wav" : sourceURL.pathExtension
+        let capturesDirectory = AppConstants.Diagnostics.audioCapturesDirectory
+        let fileExtension = sourceURL.pathExtension.isEmpty ? "flac" : sourceURL.pathExtension
         let destinationURL = capturesDirectory
             .appendingPathComponent("\(session.id.uuidString)-\(phase).\(fileExtension)", isDirectory: false)
 
@@ -981,8 +974,41 @@ final class AudioRecorder {
                 ]
             )
         } catch {
-            AppLog.error("failed to preserve diagnostic audio (\(error.localizedDescription))", category: .audio)
+            AppLog.error("failed to preserve compressed audio (\(error.localizedDescription))", category: .audio)
         }
+    }
+
+    @discardableResult
+    static func pruneExpiredAudioCaptures(
+        policy: AudioRetentionPolicy = Config.loadAudioRetention(),
+        directory: URL = AppConstants.Diagnostics.audioCapturesDirectory,
+        now: Date = Date()
+    ) -> Int {
+        guard let cutoff = policy.cutoffDate(relativeTo: now) else { return 0 }
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return 0
+        }
+        var removed = 0
+        for url in urls {
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+                  values.isRegularFile == true,
+                  let modified = values.contentModificationDate,
+                  modified < cutoff
+            else { continue }
+            try? fm.removeItem(at: url)
+            if !fm.fileExists(atPath: url.path) {
+                removed += 1
+            }
+        }
+        if removed > 0 {
+            AppLog.audit("pruned \(removed) expired audio capture(s)", category: .audio)
+        }
+        return removed
     }
 
     private func releaseQueueOwnerRetain() {

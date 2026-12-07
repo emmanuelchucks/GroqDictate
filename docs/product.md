@@ -12,17 +12,17 @@ GroqDictate is a focused dictation product for macOS and iPhone. The macOS app s
 6. Remove phantom phrases Whisper writes over silence, keep Groq's original text beside the cleaned text, and assemble successful segments into one transcript with the user's spelling fixes applied.
 7. Automatically copy a fully completed transcript to the system clipboard while keeping manual copy available.
 
-Decided (Nov 2026):
+Decided (Dec 2026):
 
-- While paused, the big button stays Stop (it means the same thing in every state) and Resume is the smaller button.
-- Each finished five-minute part is transcribed while recording continues, so long recordings have most of their text ready at Stop.
+- While paused, the big button stays Stop (it means the same thing in every state) and Resume is the amber-filled capsule button.
+- Each finished five-minute part is transcribed while recording continues on both iPhone and macOS, so long recordings have most of their text ready at Stop. On macOS, a subtle tick beside the timer shows when parts finish transcribing in the background.
 - A part cut off by the app being killed mid-recording must stay recoverable.
-- Audio is never deleted automatically; the user deletes recordings by hand.
-- No spinners. Notices clear themselves.
-- The centre of the screen follows the recording just stopped until it's copied (a few seconds later it settles to Ready) or fails (it stays, with Retry); starting a new one takes it over. The list shows every recording's own state. The big button's colour says only what a tap does (orange record, red stop); the status line under it carries progress.
-- Colour tells the state at a glance from across the table: red recording, orange paused or failed, blue transcribing (status line and row), green copied.
+- Audio retention ("Keep audio": 14 days default, 30 days, or forever): compressed audio for completed recordings is pruned automatically after the retention window while transcripts stay forever. Unfinished or failed recordings keep their audio until resolved.
+- Ember on system parts, two signal colours only: vermilion (`#F44C00` / `#E24400`) while the mic is open (and on the iPhone idle button hairlines), amber (`#FFB224` / `#E08E00`) only as a symbol, paused-button border, or Resume fill when attention is needed (never colouring text), and system ink/labels for everything else (no blue or green). System San Francisco typeface throughout.
+- The centre of the iPhone screen follows the recording just stopped until it's copied (a few seconds later it settles to Ready) or fails (it stays, with Retry); starting a new one takes it over. The list leads with each recording's transcript.
+- On macOS, `Esc` stops immediately; for takes of 10 seconds or more (or with rolled parts), audio is held for 5 seconds with `Discarded M:SS` / `Right ⌘ to undo` before permanent deletion. Idle `Right ⌘` is ignored while Call Assist holds an active call sentinel.
 
-The iPhone app shares the macOS waveform icon, orange-on-near-black identity, and compact, calm error language. Native iPhone interaction conventions take precedence over visually cloning the macOS panel.
+The iPhone app shares the macOS waveform icon, Ember two-signal palette, and compact, calm error language while staying native to iOS system controls and light/dark appearance.
 
 ## macOS core workflow
 
@@ -73,7 +73,6 @@ Out of scope unless explicitly reprioritized:
 
 - Always-on meeting transcription.
 - Local/offline speech models.
-- Full long-audio chunking pipeline in the macOS app.
 - Broad multi-provider configuration.
 - Large model/language management UI.
 - Automatic previous-clipboard restoration.

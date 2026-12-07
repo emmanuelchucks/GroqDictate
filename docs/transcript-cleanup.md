@@ -23,8 +23,8 @@ Whisper writes stock phrases ("Thank you.", "Thank you for watching.", "Subtitle
 
 A segment is removed only when both hold:
 
-1. Its whole text, lowercased with punctuation and spaces collapsed, is one or more phrases from `PhantomPhrases.list` (or nothing but punctuation). Single common words ("you", "okay") stay off the list.
-2. Silero VAD (v6.2.1 as Core ML, 256 ms windows, `Packages/GroqDictateCore/Sources/GroqDictateCore/SpeechCheck.swift`) hears no voice within the segment or half a second either side (Whisper's timings are loose): its probability stays under 0.5 in every window there. It starts ten seconds before the stretch, on the same 256 ms grid as a pass over the whole file, because it carries state from window to window. If it can't read the audio or load the model, nothing is removed.
+1. Its whole text, lowercased with punctuation and spaces collapsed, is one or more phrases from `PhantomPhrases.list` (or nothing but punctuation), or consists solely of pause fillers (`PhantomPhrases.pauseFillers`: `um`, `uh`, `hmm`, `so`, `you`, `silence`, `thank`, `thanks`, `all right`, `alright`, including mixes with `list` phrases). Pause fillers are checked over their own segment bounds (without the half-second margin), are never stripped from the edges of a resent clip, and stay untouched without resending whenever short real voice is underneath them.
+2. Silero VAD (v6.2.1 as Core ML, 256 ms windows, `Packages/GroqDictateCore/Sources/GroqDictateCore/SpeechCheck.swift`) hears no voice within the segment (or half a second either side for stock `list` phrases): its probability stays under 0.5 in every window there. It starts ten seconds before the stretch, on the same 256 ms grid as a pass over the whole file, because it carries state from window to window. If it can't read the audio or load the model, nothing is removed.
 
 A segment that repeats the prompt (20 characters or more found in it) is a candidate too: Whisper echoes the prompt on silence. Before, the iPhone emptied such a part on text alone.
 

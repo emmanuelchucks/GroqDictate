@@ -294,4 +294,71 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(value.pendingCount, 1)
     }
 
+    func testPruneExpiredAudioRemovesOnlyOldCompletedAudioAndKeepsTranscriptsAndFailedAudio() async throws {
+        let now = Date()
+        let cutoff = now.addingTimeInterval(-14 * 24 * 60 * 60)
+        let oldDate = now.addingTimeInterval(-20 * 24 * 60 * 60)
+
+        // 1. Old completed session -> audio pruned, transcript stays.
+        var oldComplete = try await store.createSession()
+        var oldSeg = RecordingSession.Segment(index: 0, fileName: "segment-0001.aac", startedAt: oldDate)
+        oldSeg.endedAt = oldDate.addingTimeInterval(30)
+        oldSeg.state = .complete
+        oldSeg.transcript = "Kept transcript."
+        oldComplete.segments = [oldSeg]
+        oldComplete.transcript = "Kept transcript."
+        oldComplete.state = .complete
+        try await store.update(oldComplete.id) { [oldComplete] stored in stored = oldComplete }
+        // Backdate createdAt & updatedAt on disk.
+        try backdateSession(oldComplete.id, to: oldDate)
+        let oldCompleteAudio = store.audioURL(sessionID: oldComplete.id, fileName: oldSeg.fileName)
+        try Data([1, 2, 3, 4]).write(to: oldCompleteAudio)
+
+        // 2. Old FAILED session -> audio MUST stay!
+        var oldFailed = try await store.createSession()
+        var failedSeg = RecordingSession.Segment(index: 0, fileName: "segment-0001.aac", startedAt: oldDate)
+        failedSeg.endedAt = oldDate.addingTimeInterval(30)
+        failedSeg.state = .failed
+        oldFailed.segments = [failedSeg]
+        oldFailed.state = .failed
+        try await store.update(oldFailed.id) { [oldFailed] stored in stored = oldFailed }
+        try backdateSession(oldFailed.id, to: oldDate)
+        let oldFailedAudio = store.audioURL(sessionID: oldFailed.id, fileName: failedSeg.fileName)
+        try Data([5, 6, 7, 8]).write(to: oldFailedAudio)
+
+        // 3. Recent completed session -> audio MUST stay!
+        var recentComplete = try await store.createSession()
+        var recentSeg = RecordingSession.Segment(index: 0, fileName: "segment-0001.aac", startedAt: now.addingTimeInterval(-3600))
+        recentSeg.endedAt = now.addingTimeInterval(-3570)
+        recentSeg.state = .complete
+        recentSeg.transcript = "Recent transcript."
+        recentComplete.segments = [recentSeg]
+        recentComplete.transcript = "Recent transcript."
+        recentComplete.state = .complete
+        try await store.update(recentComplete.id) { [recentComplete] stored in stored = recentComplete }
+        let recentAudio = store.audioURL(sessionID: recentComplete.id, fileName: recentSeg.fileName)
+        try Data([9, 10]).write(to: recentAudio)
+
+        let removed = try await store.pruneExpiredAudio(olderThan: cutoff)
+        let reloaded = try await store.load(oldComplete.id)
+        XCTAssertEqual(removed, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldCompleteAudio.path))
+        XCTAssertEqual(reloaded.transcript, "Kept transcript.")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: oldFailedAudio.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recentAudio.path))
+    }
+
+    private func backdateSession(_ id: UUID, to date: Date) throws {
+        let manifest = rootURL
+            .appendingPathComponent("GroqDictate/Sessions", isDirectory: true)
+            .appendingPathComponent(id.uuidString, isDirectory: true)
+            .appendingPathComponent("session.json")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+        let iso = ISO8601DateFormatter().string(from: date)
+        json["createdAt"] = iso
+        json["updatedAt"] = iso
+        let updated = try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys])
+        try updated.write(to: manifest, options: .atomic)
+    }
+
 }
