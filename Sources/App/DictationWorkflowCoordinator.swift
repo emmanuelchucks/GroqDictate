@@ -41,18 +41,21 @@ final class DictationWorkflowCoordinator {
         case processing
         case pendingPaste
         case notice
+        case discarded(TimeInterval)
         case error(ErrorKind)
     }
 
     enum ToggleAction: Equatable {
         case startRecording
         case stopAndTranscribe
+        case undoDiscard
         case handleError(ErrorKind)
         case ignore
     }
 
     enum EscapeAction: Equatable {
         case cancelActiveWork
+        case confirmDiscard
         case dismissNotice
         case dismissError
         case ignore
@@ -69,9 +72,33 @@ final class DictationWorkflowCoordinator {
         let orderFrontPanel: () -> Void
         let showError: (String, WaveformView.ErrorAction) -> Void
         let showNotice: (String, WaveformView.NoticeTone) -> Void
+        let showDiscarded: (TimeInterval) -> Void
         let showProcessing: () -> Void
         let showStartingMic: (AudioRecorder) -> Void
         let showRecording: (AudioRecorder) -> Void
+        let updateCompletedParts: (Int) -> Void
+
+        init(
+            dismissPanel: @escaping () -> Void,
+            orderFrontPanel: @escaping () -> Void,
+            showError: @escaping (String, WaveformView.ErrorAction) -> Void,
+            showNotice: @escaping (String, WaveformView.NoticeTone) -> Void,
+            showDiscarded: @escaping (TimeInterval) -> Void = { _ in },
+            showProcessing: @escaping () -> Void,
+            showStartingMic: @escaping (AudioRecorder) -> Void,
+            showRecording: @escaping (AudioRecorder) -> Void,
+            updateCompletedParts: @escaping (Int) -> Void = { _ in }
+        ) {
+            self.dismissPanel = dismissPanel
+            self.orderFrontPanel = orderFrontPanel
+            self.showError = showError
+            self.showNotice = showNotice
+            self.showDiscarded = showDiscarded
+            self.showProcessing = showProcessing
+            self.showStartingMic = showStartingMic
+            self.showRecording = showRecording
+            self.updateCompletedParts = updateCompletedParts
+        }
     }
 
     struct ErrorPresentation: Equatable {
@@ -91,6 +118,8 @@ final class DictationWorkflowCoordinator {
     private let openMicrophoneSettings: () -> Void
     private let showSettings: () -> Void
     private let ui: UI
+    private let isCallAssistActive: () -> Bool
+    private let now: () -> TimeInterval
     private let dispatchAfter: (TimeInterval, @escaping () -> Void) -> Void
 
     private(set) var state: DictationState = .idle
@@ -101,6 +130,10 @@ final class DictationWorkflowCoordinator {
     private var shownPermissionGuidanceActions = Set<PermissionService.GuidanceAction>()
     private(set) var sessionParts: [SessionPart] = []
     private var recordingFinished = false
+    private var recordingStartedAt: TimeInterval?
+    private var isSimulatedRecording = false
+    private var pendingFinalPartForDiscard = false
+    private var pendingUndoAfterStop = false
     private var backgroundUploadsPausedForLiveRecording = false
     private var pendingRetryAfterSettingsSave = false
     /// Groq's text for the last dictation when cleanup removed something.
@@ -110,6 +143,7 @@ final class DictationWorkflowCoordinator {
     private var panelNoticeToken = UUID()
     private var panelNoticeWorkflowOutcome: String?
     private var pendingPasteToken = UUID()
+    private var discardUndoToken = UUID()
 
     init(
         recorder: AudioRecorder,
@@ -123,6 +157,8 @@ final class DictationWorkflowCoordinator {
         openMicrophoneSettings: @escaping () -> Void,
         showSettings: @escaping () -> Void,
         ui: UI,
+        isCallAssistActive: @escaping () -> Bool = { CallAssistPresence.isLiveCallActive() },
+        now: @escaping () -> TimeInterval = { CACurrentMediaTime() },
         dispatchAfter: @escaping (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         }
@@ -138,6 +174,8 @@ final class DictationWorkflowCoordinator {
         self.openMicrophoneSettings = openMicrophoneSettings
         self.showSettings = showSettings
         self.ui = ui
+        self.isCallAssistActive = isCallAssistActive
+        self.now = now
         self.dispatchAfter = dispatchAfter
     }
 
@@ -205,7 +243,7 @@ final class DictationWorkflowCoordinator {
 
     var shouldTrackFocusedApp: Bool {
         switch state {
-        case .recording, .processing, .pendingPaste:
+        case .recording, .processing, .pendingPaste, .discarded:
             return true
         case .idle, .notice, .error:
             return false
@@ -216,7 +254,7 @@ final class DictationWorkflowCoordinator {
         switch state {
         case .idle:
             return false
-        case .recording, .processing, .pendingPaste, .notice, .error:
+        case .recording, .processing, .pendingPaste, .notice, .discarded, .error:
             return true
         }
     }
@@ -250,9 +288,19 @@ final class DictationWorkflowCoordinator {
         )
         switch Self.toggleAction(for: state) {
         case .startRecording:
+            if source == "right_command", isCallAssistActive() {
+                AppLog.audit(
+                    "ignoring right_command while CallAssist call is active",
+                    category: .hotkey,
+                    metadata: workflowMetadata(["input_source": source])
+                )
+                return
+            }
             startRecording(triggerSource: source)
         case .stopAndTranscribe:
             stopAndTranscribe()
+        case .undoDiscard:
+            undoDiscard()
         case .handleError(let kind):
             handleErrorAction(kind)
         case .ignore:
@@ -269,6 +317,8 @@ final class DictationWorkflowCoordinator {
         switch Self.escapeAction(for: state) {
         case .cancelActiveWork:
             cancel()
+        case .confirmDiscard:
+            confirmDiscard(reason: "discard_confirmed_by_escape")
         case .dismissNotice:
             dismissNotice()
         case .dismissError:
@@ -306,9 +356,14 @@ final class DictationWorkflowCoordinator {
         beginWorkflow(triggerSource: triggerSource)
         sessionParts = []
         recordingFinished = false
+        recordingStartedAt = now()
+        isSimulatedRecording = false
+        pendingFinalPartForDiscard = false
+        pendingUndoAfterStop = false
         backgroundUploadsPausedForLiveRecording = false
         currentTranscriptionTask?.cancel()
         currentTranscriptionTask = nil
+        invalidateDiscardUndo()
 
         AppLog.audit(
             "recording requested",
@@ -317,12 +372,14 @@ final class DictationWorkflowCoordinator {
         )
         invalidatePanelNotice()
         applyConfig()
+        ui.updateCompletedParts(0)
 
         let workflowID = currentWorkflowID
         recorder.setRecordingReadyHandler { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.state == .recording, self.currentWorkflowID == workflowID else { return }
                 AppLog.metric("recording_input_ready", category: .audio, level: .debug, values: [:])
+                self.recordingStartedAt = self.now()
                 self.ui.showRecording(self.recorder)
             }
         }
@@ -338,6 +395,7 @@ final class DictationWorkflowCoordinator {
             recorder.setRecordingReadyHandler(nil)
             recorder.setPartReadyHandler(nil)
             recorder.cleanup()
+            recordingStartedAt = nil
             completeWorkflowIfNeeded(outcome: "recording_start_failed", reason: "recorder start failed")
             AppLog.error("failed to start recording (\(error.localizedDescription))", category: .audio)
             showError(kind: .other, message: AppStrings.Errors.micError, action: .dismissOnly)
@@ -366,20 +424,33 @@ final class DictationWorkflowCoordinator {
 
     /// Testable entry point: begins a synthetic recording workflow without
     /// touching audio hardware so multi-part orchestration can be unit tested.
-    func beginSimulatedRecordingForTesting() {
+    func beginSimulatedRecordingForTesting(startedAgo: TimeInterval = 0) {
         pendingRetryAfterSettingsSave = false
         beginWorkflow(triggerSource: "test")
         sessionParts = []
         recordingFinished = false
+        recordingStartedAt = now() - startedAgo
+        isSimulatedRecording = true
+        pendingFinalPartForDiscard = false
+        pendingUndoAfterStop = false
         backgroundUploadsPausedForLiveRecording = false
         currentTranscriptionTask?.cancel()
         currentTranscriptionTask = nil
+        invalidateDiscardUndo()
+        ui.updateCompletedParts(0)
         transition(to: .recording, reason: "test recording started")
     }
 
     /// Testable entry point for delivering a rolled-over 5-minute part.
     func receiveRolledPartForTesting(_ part: AudioRecorder.RecordedPart) {
         handleRolledPartReady(part, workflowID: currentWorkflowID)
+    }
+
+    /// Testable entry point for delivering a trailing part captured when Esc
+    /// entered `.discarded`.
+    func deliverSimulatedDiscardFinalPartForTesting(_ part: AudioRecorder.RecordedPart) {
+        guard case .discarded = state else { return }
+        insertSessionPart(part)
     }
 
     /// Testable entry point for finishing recording with the trailing part.
@@ -532,6 +603,10 @@ final class DictationWorkflowCoordinator {
                     sessionParts[currentIdx].cleanedText = cleaned
                     sessionParts[currentIdx].rawText = transcript.text
                     sessionParts[currentIdx].failedError = nil
+                    if state == .recording {
+                        let completedCount = sessionParts.filter(\.isCompleted).count
+                        ui.updateCompletedParts(completedCount)
+                    }
                 }
             } catch is CancellationError {
                 return
@@ -661,6 +736,12 @@ final class DictationWorkflowCoordinator {
             metadata: workflowMetadata(includeTargetApp: true)
         )
         if case .recording = state {
+            let elapsed = recordingStartedAt.map { max(0, now() - $0) } ?? 0
+            let canUndo = elapsed >= AppConstants.Timing.undoableDiscardMinSeconds || !sessionParts.isEmpty
+            if canUndo {
+                discardRecordingWithUndo(elapsed: elapsed)
+                return
+            }
             AppLog.audit("recording stop issued process_recording=false", category: .audio, metadata: workflowMetadata())
             recorder.setRecordingReadyHandler(nil)
             recorder.setPartReadyHandler(nil)
@@ -674,6 +755,70 @@ final class DictationWorkflowCoordinator {
         invalidatePendingPaste()
         completeWorkflowIfNeeded(outcome: "cancelled", reason: "cancel requested")
         resetToIdle(reason: "cancel")
+    }
+
+    private func discardRecordingWithUndo(elapsed: TimeInterval) {
+        let workflowID = currentWorkflowID
+        currentTranscriptionTask?.cancel()
+        currentTranscriptionTask = nil
+        recorder.setRecordingReadyHandler(nil)
+        recorder.setPartReadyHandler(nil)
+        pendingUndoAfterStop = false
+
+        transition(to: .discarded(elapsed), reason: "long take discarded with undo window")
+        ui.showDiscarded(elapsed)
+
+        if !isSimulatedRecording {
+            pendingFinalPartForDiscard = true
+            recorder.stop(processRecording: true) { [weak self] finalPart in
+                guard let self, self.currentWorkflowID == workflowID else { return }
+                self.pendingFinalPartForDiscard = false
+                if let finalPart {
+                    self.insertSessionPart(finalPart)
+                }
+                if self.pendingUndoAfterStop {
+                    self.pendingUndoAfterStop = false
+                    guard case .processing = self.state else { return }
+                    self.handleFinalPartOnStop(nil)
+                }
+            }
+        } else {
+            pendingFinalPartForDiscard = false
+        }
+
+        invalidateDiscardUndo()
+        let token = discardUndoToken
+        dispatchAfter(AppConstants.Timing.discardUndoDuration) { [weak self] in
+            guard let self, self.discardUndoToken == token else { return }
+            guard case .discarded = self.state else { return }
+            self.confirmDiscard(reason: "discard_expired")
+        }
+    }
+
+    private func undoDiscard() {
+        guard case .discarded = state else { return }
+        AppLog.audit("discard undone; proceeding to transcribe", category: .app, metadata: workflowMetadata(includeTargetApp: true))
+        invalidateDiscardUndo()
+        transition(to: .processing, reason: "discard undone")
+        ui.showProcessing()
+        if pendingFinalPartForDiscard {
+            pendingUndoAfterStop = true
+        } else {
+            handleFinalPartOnStop(nil)
+        }
+    }
+
+    private func confirmDiscard(reason: String) {
+        AppLog.audit("discard confirmed reason=\(reason)", category: .app, metadata: workflowMetadata(includeTargetApp: true))
+        invalidateDiscardUndo()
+        pendingFinalPartForDiscard = false
+        pendingUndoAfterStop = false
+        completeWorkflowIfNeeded(outcome: "cancelled", reason: reason)
+        resetToIdle(reason: reason)
+    }
+
+    private func invalidateDiscardUndo() {
+        discardUndoToken = UUID()
     }
 
     private func dismissNotice() {
@@ -746,12 +891,18 @@ final class DictationWorkflowCoordinator {
         recorder.cleanup()
         sessionParts = []
         recordingFinished = false
+        recordingStartedAt = nil
+        isSimulatedRecording = false
+        pendingFinalPartForDiscard = false
+        pendingUndoAfterStop = false
         backgroundUploadsPausedForLiveRecording = false
         pendingRetryAfterSettingsSave = false
         currentTranscriptionTask?.cancel()
         currentTranscriptionTask = nil
         invalidatePendingPaste()
         invalidatePanelNotice()
+        invalidateDiscardUndo()
+        ui.updateCompletedParts(0)
         transition(to: .idle, reason: reason)
         ui.dismissPanel()
         if reactivateTarget {
@@ -872,6 +1023,7 @@ final class DictationWorkflowCoordinator {
         case .processing: return "processing"
         case .pendingPaste: return "pendingPaste"
         case .notice: return "notice"
+        case .discarded: return "discarded"
         case .error(let kind): return "error(\(describe(kind)))"
         }
     }
@@ -1081,6 +1233,8 @@ final class DictationWorkflowCoordinator {
             return .startRecording
         case .recording:
             return .stopAndTranscribe
+        case .discarded:
+            return .undoDiscard
         case .processing, .pendingPaste, .notice:
             return .ignore
         case .error(let kind):
@@ -1092,6 +1246,8 @@ final class DictationWorkflowCoordinator {
         switch state {
         case .recording, .processing, .pendingPaste:
             return .cancelActiveWork
+        case .discarded:
+            return .confirmDiscard
         case .notice:
             return .dismissNotice
         case .error:
@@ -1102,10 +1258,12 @@ final class DictationWorkflowCoordinator {
     }
 
     static func shouldHandleRecorderStopCallback(for state: DictationState) -> Bool {
-        if case .processing = state {
+        switch state {
+        case .processing, .discarded:
             return true
+        case .idle, .recording, .pendingPaste, .notice, .error:
+            return false
         }
-        return false
     }
 
     static func shouldHandleTranscriptionCallback(for state: DictationState) -> Bool {

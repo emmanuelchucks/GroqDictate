@@ -3,8 +3,17 @@ import Cocoa
 import CoreAudio
 import os
 
-/// Horizontal native macOS live input level meter matching CallAssist Settings
-/// so the user can confirm microphone pickup and tune Input Gain directly.
+private enum EmberSettingsPalette {
+    static func needColor(for appearance: NSAppearance) -> NSColor {
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if isDark {
+            return NSColor(srgbRed: 255.0 / 255.0, green: 178.0 / 255.0, blue: 36.0 / 255.0, alpha: 1.0)
+        }
+        return NSColor(srgbRed: 224.0 / 255.0, green: 142.0 / 255.0, blue: 0.0 / 255.0, alpha: 1.0)
+    }
+}
+
+/// Monochrome 4pt continuous input level bar matching macOS grouped settings.
 final class SettingsMicMeterView: NSView {
     private var level: CGFloat = 0
 
@@ -23,28 +32,25 @@ final class SettingsMicMeterView: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: 8)
+        NSSize(width: NSView.noIntrinsicMetric, height: 4)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let segments = 24
-        let gap: CGFloat = 3
-        let segW = (bounds.width - CGFloat(segments - 1) * gap) / CGFloat(segments)
-        let activeCount = Int(round(level * CGFloat(segments)))
+        let rect = bounds
+        guard rect.width > 0, rect.height > 0 else { return }
+        let radius = rect.height / 2.0
 
-        for i in 0..<segments {
-            let x = CGFloat(i) * (segW + gap)
-            let rect = CGRect(x: x, y: 1, width: max(2, segW), height: bounds.height - 2)
-            let path = CGPath(roundedRect: rect, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil)
-            if i < activeCount {
-                let color: NSColor = i >= Int(Double(segments) * 0.85) ? .systemOrange : .systemGreen
-                ctx.setFillColor(color.withAlphaComponent(0.88).cgColor)
-            } else {
-                ctx.setFillColor(NSColor.tertiaryLabelColor.withAlphaComponent(0.26).cgColor)
-            }
-            ctx.addPath(path)
+        ctx.setFillColor(NSColor.labelColor.withAlphaComponent(0.12).cgColor)
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.fillPath()
+
+        if level > 0.01 {
+            let fillW = max(rect.height, rect.width * level)
+            let fillRect = CGRect(x: 0, y: 0, width: min(rect.width, fillW), height: rect.height)
+            ctx.setFillColor(NSColor.labelColor.withAlphaComponent(0.85).cgColor)
+            ctx.addPath(CGPath(roundedRect: fillRect, cornerWidth: radius, cornerHeight: radius, transform: nil))
             ctx.fillPath()
         }
     }
@@ -147,8 +153,6 @@ private final class SettingsMicPreview {
                 sumSq += scaled * scaled
             }
             let rms = sqrt(sumSq / Float(sampleCount))
-            // Perceptual dBFS mapping (-52 dB floor -> 0.0, -6 dB peak -> 1.0) so normal
-            // desk-distance speech (~-33 dBFS) reads clearly in the green band.
             let db = rms > 1e-6 ? 20.0 * log10(Double(rms)) : -100.0
             let level = CGFloat(max(0.0, min(1.0, (db + 52.0) / 46.0)))
             DispatchQueue.main.async { [weak self] in
@@ -162,6 +166,103 @@ private final class SettingsMicPreview {
         guard let userData else { return }
         let preview = Unmanaged<SettingsMicPreview>.fromOpaque(userData).takeUnretainedValue()
         preview.handleBuffer(buffer, on: queue)
+    }
+}
+
+/// Adaptive rounded group card matching standard macOS System Settings sections.
+private final class SettingsGroupCard: NSView {
+    private let stack = NSStackView()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 9
+        layer?.borderWidth = 1
+        layer?.masksToBounds = true
+
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+        updateColors()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func addRow(_ view: NSView) {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(view)
+        view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    }
+
+    func addDivider() -> NSView {
+        let divider = AdaptiveSeparatorView()
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        stack.addArrangedSubview(divider)
+        divider.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        return divider
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColors()
+    }
+
+    private func updateColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.035).cgColor
+            layer?.borderColor = NSColor.separatorColor.cgColor
+        }
+    }
+}
+
+private final class AdaptiveSeparatorView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        updateColor()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColor()
+    }
+
+    private func updateColor() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.separatorColor.cgColor
+        }
+    }
+}
+
+/// Adaptive amber dot used only on permission rows that need attention.
+private final class AttentionDotView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 4
+        updateColor()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColor()
+    }
+
+    private func updateColor() {
+        layer?.backgroundColor = EmberSettingsPalette.needColor(for: effectiveAppearance).cgColor
     }
 }
 
@@ -194,8 +295,9 @@ private final class RoundedTextBoxView: NSView {
 
 final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSTextViewDelegate {
     private static let systemDefaultMicToken = "__system_default__"
-    private static let contentWidth: CGFloat = 420
-    private static let innerWidth: CGFloat = 380
+    private static let contentWidth: CGFloat = 440
+    private static let innerWidth: CGFloat = 408
+    private static let labelColumnWidth: CGFloat = 114
 
     private let configurationController: SetupConfigurationController
     private let initialState: SetupConfigurationState
@@ -215,23 +317,23 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
     private let spellingFixesScroll = NSTextView.scrollableTextView()
     private var spellingFixesView: NSTextView { spellingFixesScroll.documentView as! NSTextView }
 
-    private let permissionsDivider = NSBox()
-    private let permissionsStack = NSStackView()
-    private var micPermRow: NSStackView!
-    private let micPermDot = NSView()
+    private let permissionsCard = SettingsGroupCard()
+    private var micPermRow: NSView!
+    private var micAxDivider: NSView!
     private let micPermStatus = NSTextField(labelWithString: "")
     private let micPermButton = NSButton(title: AppStrings.Setup.grantButton, target: nil, action: nil)
 
-    private var axPermRow: NSStackView!
-    private let axPermDot = NSView()
+    private var axPermRow: NSView!
+    private var axInputDivider: NSView!
     private let axPermStatus = NSTextField(labelWithString: "")
     private let axPermButton = NSButton(title: AppStrings.Setup.privacySettingsButton, target: nil, action: nil)
 
-    private var inputPermRow: NSStackView!
-    private let inputPermDot = NSView()
+    private var inputPermRow: NSView!
     private let inputPermStatus = NSTextField(labelWithString: "")
     private let inputPermButton = NSButton(title: AppStrings.Setup.privacySettingsButton, target: nil, action: nil)
 
+    private let statusRow = NSStackView()
+    private let statusIcon = NSImageView()
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let diagButton = NSButton(title: AppStrings.Setup.diagnostics, target: nil, action: nil)
     private var saveButton: NSButton?
@@ -325,14 +427,14 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         container.addSubview(root)
 
         NSLayoutConstraint.activate([
-            root.topAnchor.constraint(equalTo: container.topAnchor, constant: 18),
-            root.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
-            root.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
+            root.topAnchor.constraint(equalTo: container.topAnchor, constant: 14),
+            root.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            root.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
             root.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
             root.widthAnchor.constraint(equalToConstant: Self.innerWidth)
         ])
 
-        // 1. API Key & Model
+        // Group 1: API Key & Model
         apiKeyField.bezelStyle = .roundedBezel
         apiKeyField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         apiKeyField.placeholderString = "gsk_…"
@@ -343,22 +445,26 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         apiKeyField.stringValue = initialState.existingAPIKey
         apiKeyField.delegate = self
 
-        let keyHint = NSTextField(labelWithString: AppStrings.Setup.keyHint)
-        keyHint.font = .systemFont(ofSize: 10.5)
-        keyHint.textColor = .tertiaryLabelColor
-
         for (index, model) in initialState.modelOptions.enumerated() {
             modelPopup.addItem(withTitle: model.title)
             modelPopup.item(at: index)?.representedObject = model.id
             if model.id == initialState.selectedModelID { modelPopup.selectItem(at: index) }
         }
+        modelPopup.setContentHuggingPriority(.defaultLow, for: .horizontal)
         modelPopup.target = self
         modelPopup.action = #selector(modelChanged)
 
-        root.addArrangedSubview(makeFieldGroup(title: AppStrings.Setup.apiKeyLabel, views: [apiKeyField, keyHint]))
-        root.addArrangedSubview(makeFieldGroup(title: AppStrings.Setup.modelLabel, views: [modelPopup]))
+        let apiCard = SettingsGroupCard()
+        apiCard.addRow(makeLabeledRow(
+            title: AppStrings.Setup.apiKeyLabel,
+            control: apiKeyField,
+            subtitle: AppStrings.Setup.keyHint
+        ))
+        _ = apiCard.addDivider()
+        apiCard.addRow(makeLabeledRow(title: AppStrings.Setup.modelLabel, control: modelPopup))
+        root.addArrangedSubview(apiCard)
 
-        // 2. Microphone, Live Level Meter & Input Gain
+        // Group 2: Microphone, Level & Input Gain
         micPopup.addItem(withTitle: AppStrings.Setup.systemDefaultMic)
         micPopup.item(at: 0)?.representedObject = Self.systemDefaultMicToken
         var selectedMicIndex = 0
@@ -369,17 +475,12 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
             if option.id == initialState.selectedMicrophoneID { selectedMicIndex = idx }
         }
         micPopup.selectItem(at: selectedMicIndex)
+        micPopup.setContentHuggingPriority(.defaultLow, for: .horizontal)
         micPopup.target = self
         micPopup.action = #selector(microphoneChanged)
 
         micMeter.translatesAutoresizingMaskIntoConstraints = false
-        micMeter.heightAnchor.constraint(equalToConstant: 8).isActive = true
-
-        let gainTitle = NSTextField(labelWithString: AppStrings.Setup.inputGainLabel)
-        gainTitle.font = .systemFont(ofSize: 11.5, weight: .medium)
-        gainTitle.textColor = .secondaryLabelColor
-        gainTitle.translatesAutoresizingMaskIntoConstraints = false
-        gainTitle.widthAnchor.constraint(equalToConstant: 66).isActive = true
+        micMeter.heightAnchor.constraint(equalToConstant: 4).isActive = true
 
         let currentGain = initialState.inputGain
         gainSlider.controlSize = .small
@@ -390,31 +491,29 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         gainSlider.target = self
         gainSlider.action = #selector(gainChanged)
 
-        gainLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        gainLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         gainLabel.textColor = .secondaryLabelColor
         gainLabel.alignment = .right
         gainLabel.stringValue = String(format: "%.1f×", currentGain)
         gainLabel.translatesAutoresizingMaskIntoConstraints = false
         gainLabel.widthAnchor.constraint(equalToConstant: 36).isActive = true
 
-        let gainRow = NSStackView(views: [gainTitle, gainSlider, gainLabel])
-        gainRow.orientation = .horizontal
-        gainRow.alignment = .centerY
-        gainRow.spacing = 8
-        gainRow.translatesAutoresizingMaskIntoConstraints = false
+        let gainControl = NSStackView(views: [gainSlider, gainLabel])
+        gainControl.orientation = .horizontal
+        gainControl.alignment = .centerY
+        gainControl.spacing = 8
+        gainControl.translatesAutoresizingMaskIntoConstraints = false
 
-        let audioTuneStack = NSStackView(views: [micMeter, gainRow])
-        audioTuneStack.orientation = .vertical
-        audioTuneStack.alignment = .leading
-        audioTuneStack.spacing = 6
-        audioTuneStack.translatesAutoresizingMaskIntoConstraints = false
-        micMeter.widthAnchor.constraint(equalTo: audioTuneStack.widthAnchor).isActive = true
-        gainRow.widthAnchor.constraint(equalTo: audioTuneStack.widthAnchor).isActive = true
+        let audioCard = SettingsGroupCard()
+        audioCard.addRow(makeLabeledRow(title: AppStrings.Setup.micLabel, control: micPopup))
+        _ = audioCard.addDivider()
+        audioCard.addRow(makeLabeledRow(title: AppStrings.Setup.levelLabel, control: micMeter))
+        _ = audioCard.addDivider()
+        audioCard.addRow(makeLabeledRow(title: AppStrings.Setup.inputGainLabel, control: gainControl))
+        root.addArrangedSubview(audioCard)
 
-        root.addArrangedSubview(makeFieldGroup(title: AppStrings.Setup.micLabel, views: [micPopup, audioTuneStack]))
-
-        // 3. Spelling Fixes
-        spellingFixesView.font = .systemFont(ofSize: 12)
+        // Group 3: Spelling Fixes
+        spellingFixesView.font = .systemFont(ofSize: 12.5)
         spellingFixesView.string = initialState.spellingFixes
         spellingFixesView.isRichText = false
         spellingFixesView.isAutomaticSpellingCorrectionEnabled = false
@@ -433,26 +532,50 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         spellingFixesBox.translatesAutoresizingMaskIntoConstraints = false
         spellingFixesBox.addSubview(spellingFixesScroll)
         NSLayoutConstraint.activate([
-            spellingFixesBox.heightAnchor.constraint(equalToConstant: 82),
+            spellingFixesBox.heightAnchor.constraint(equalToConstant: 78),
             spellingFixesScroll.topAnchor.constraint(equalTo: spellingFixesBox.topAnchor),
             spellingFixesScroll.leadingAnchor.constraint(equalTo: spellingFixesBox.leadingAnchor),
             spellingFixesScroll.trailingAnchor.constraint(equalTo: spellingFixesBox.trailingAnchor),
             spellingFixesScroll.bottomAnchor.constraint(equalTo: spellingFixesBox.bottomAnchor)
         ])
 
-        let spellingFixesHint = NSTextField(labelWithString: AppStrings.Setup.spellingFixesHint)
-        spellingFixesHint.font = .systemFont(ofSize: 10.5)
-        spellingFixesHint.textColor = .tertiaryLabelColor
+        let fixesTitle = NSTextField(labelWithString: AppStrings.Setup.spellingFixesLabel)
+        fixesTitle.font = .systemFont(ofSize: 13)
+        fixesTitle.textColor = .labelColor
 
-        root.addArrangedSubview(
-            makeFieldGroup(title: AppStrings.Setup.spellingFixesLabel, views: [spellingFixesBox, spellingFixesHint])
-        )
+        let fixesSub = NSTextField(labelWithString: AppStrings.Setup.spellingFixesSublabel)
+        fixesSub.font = .systemFont(ofSize: 12)
+        fixesSub.textColor = .secondaryLabelColor
 
-        // 4. Permissions — shown ONLY when a permission is missing or needs re-toggling
-        permissionsDivider.boxType = .separator
-        permissionsDivider.translatesAutoresizingMaskIntoConstraints = false
-        root.addArrangedSubview(permissionsDivider)
+        let fixesHeaderSpacer = NSView()
+        fixesHeaderSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
+        let fixesHeader = NSStackView(views: [fixesTitle, fixesHeaderSpacer, fixesSub])
+        fixesHeader.orientation = .horizontal
+        fixesHeader.alignment = .centerY
+        fixesHeader.translatesAutoresizingMaskIntoConstraints = false
+
+        let fixesRow = NSView()
+        let fixesStack = NSStackView(views: [fixesHeader, spellingFixesBox])
+        fixesStack.orientation = .vertical
+        fixesStack.alignment = .leading
+        fixesStack.spacing = 7
+        fixesStack.translatesAutoresizingMaskIntoConstraints = false
+        fixesRow.addSubview(fixesStack)
+        NSLayoutConstraint.activate([
+            fixesStack.topAnchor.constraint(equalTo: fixesRow.topAnchor, constant: 9),
+            fixesStack.leadingAnchor.constraint(equalTo: fixesRow.leadingAnchor, constant: 12),
+            fixesStack.trailingAnchor.constraint(equalTo: fixesRow.trailingAnchor, constant: -12),
+            fixesStack.bottomAnchor.constraint(equalTo: fixesRow.bottomAnchor, constant: -10),
+            fixesHeader.widthAnchor.constraint(equalTo: fixesStack.widthAnchor),
+            spellingFixesBox.widthAnchor.constraint(equalTo: fixesStack.widthAnchor)
+        ])
+
+        let fixesCard = SettingsGroupCard()
+        fixesCard.addRow(fixesRow)
+        root.addArrangedSubview(fixesCard)
+
+        // Group 4: Permissions — shown ONLY when a permission is missing or needs re-toggling
         micPermButton.bezelStyle = .rounded
         micPermButton.controlSize = .small
         micPermButton.target = self
@@ -468,49 +591,59 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         inputPermButton.target = self
         inputPermButton.action = #selector(openInputMonitoringPrivacyTapped)
 
-        permissionsStack.orientation = .vertical
-        permissionsStack.alignment = .leading
-        permissionsStack.spacing = 7
-        permissionsStack.translatesAutoresizingMaskIntoConstraints = false
-
         micPermRow = makePermissionRow(
             name: AppStrings.Setup.permissionMicrophone,
-            dot: micPermDot,
             status: micPermStatus,
             button: micPermButton
         )
         axPermRow = makePermissionRow(
             name: AppStrings.Setup.permissionAccessibility,
-            dot: axPermDot,
             status: axPermStatus,
             button: axPermButton
         )
         inputPermRow = makePermissionRow(
             name: AppStrings.Setup.permissionInputMonitoring,
-            dot: inputPermDot,
             status: inputPermStatus,
             button: inputPermButton
         )
-        for row in [micPermRow!, axPermRow!, inputPermRow!] {
-            permissionsStack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: permissionsStack.widthAnchor).isActive = true
+
+        permissionsCard.addRow(micPermRow)
+        micAxDivider = permissionsCard.addDivider()
+        permissionsCard.addRow(axPermRow)
+        axInputDivider = permissionsCard.addDivider()
+        permissionsCard.addRow(inputPermRow)
+        root.addArrangedSubview(permissionsCard)
+
+        // Inline validation feedback (amber symbol + label text; hidden until needed)
+        if let warnImg = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil) {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+            statusIcon.image = warnImg.withSymbolConfiguration(cfg)
         }
-        root.addArrangedSubview(permissionsStack)
+        statusIcon.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            statusIcon.widthAnchor.constraint(equalToConstant: 14),
+            statusIcon.heightAnchor.constraint(equalToConstant: 14)
+        ])
 
-        // 5. Inline validation feedback (hidden until needed)
-        statusLabel.font = .systemFont(ofSize: 11.5)
-        statusLabel.textColor = .systemOrange
-        statusLabel.isHidden = true
-        root.addArrangedSubview(statusLabel)
+        statusLabel.font = .systemFont(ofSize: 12)
+        statusLabel.textColor = .labelColor
 
-        // 6. Footer bar — Diagnostics + Build version on left, primary Save on right
+        statusRow.orientation = .horizontal
+        statusRow.alignment = .centerY
+        statusRow.spacing = 6
+        statusRow.addArrangedSubview(statusIcon)
+        statusRow.addArrangedSubview(statusLabel)
+        statusRow.isHidden = true
+        root.addArrangedSubview(statusRow)
+
+        // Footer bar — Diagnostics + Build version on left, primary Save on right
         diagButton.bezelStyle = .rounded
         diagButton.target = self
         diagButton.action = #selector(openDiagnosticsTapped)
 
         let buildLabel = NSTextField(labelWithString: Self.buildSummary)
-        buildLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-        buildLabel.textColor = .tertiaryLabelColor
+        buildLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        buildLabel.textColor = .secondaryLabelColor
 
         let saveButton = NSButton(title: AppStrings.Setup.save, target: self, action: #selector(save))
         saveButton.bezelStyle = .rounded
@@ -533,31 +666,55 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         }
     }
 
-    private func makeFieldGroup(title: String, views: [NSView]) -> NSStackView {
+    private func makeLabeledRow(title: String, control: NSView, subtitle: String? = nil) -> NSView {
+        let row = NSView()
         let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 12, weight: .medium)
+        label.font = .systemFont(ofSize: 13)
         label.textColor = .labelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.widthAnchor.constraint(equalToConstant: Self.labelColumnWidth).isActive = true
 
-        let stack = NSStackView(views: [label] + views)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 5
+        control.translatesAutoresizingMaskIntoConstraints = false
 
-        for view in views {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        let topLine = NSStackView(views: [label, control])
+        topLine.orientation = .horizontal
+        topLine.alignment = .centerY
+        topLine.spacing = 10
+        topLine.translatesAutoresizingMaskIntoConstraints = false
+
+        let wrapper = NSStackView()
+        wrapper.orientation = .vertical
+        wrapper.alignment = .leading
+        wrapper.spacing = 5
+        wrapper.translatesAutoresizingMaskIntoConstraints = false
+        wrapper.addArrangedSubview(topLine)
+        topLine.widthAnchor.constraint(equalTo: wrapper.widthAnchor).isActive = true
+
+        if let subtitle {
+            let sub = NSTextField(labelWithString: subtitle)
+            sub.font = .systemFont(ofSize: 11.5)
+            sub.textColor = .secondaryLabelColor
+            wrapper.addArrangedSubview(sub)
         }
-        return stack
+
+        row.addSubview(wrapper)
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: 38),
+            wrapper.topAnchor.constraint(equalTo: row.topAnchor, constant: 8),
+            wrapper.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 12),
+            wrapper.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -12),
+            wrapper.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -8)
+        ])
+        return row
     }
 
     private func makePermissionRow(
         name: String,
-        dot: NSView,
         status: NSTextField,
         button: NSButton
-    ) -> NSStackView {
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 4
+    ) -> NSView {
+        let row = NSView()
+        let dot = AttentionDotView()
         dot.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             dot.widthAnchor.constraint(equalToConstant: 8),
@@ -565,10 +722,8 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         ])
 
         let nameLabel = NSTextField(labelWithString: name)
-        nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        nameLabel.font = .systemFont(ofSize: 13)
         nameLabel.textColor = .labelColor
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.widthAnchor.constraint(equalToConstant: 108).isActive = true
 
         status.font = .systemFont(ofSize: 12)
         status.textColor = .secondaryLabelColor
@@ -577,11 +732,19 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        let row = NSStackView(views: [dot, nameLabel, status, spacer, button])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
-        row.translatesAutoresizingMaskIntoConstraints = false
+        let stack = NSStackView(views: [dot, nameLabel, spacer, status, button])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(stack)
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: 38),
+            stack.topAnchor.constraint(equalTo: row.topAnchor, constant: 7),
+            stack.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -12),
+            stack.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -7)
+        ])
         return row
     }
 
@@ -615,7 +778,6 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         #endif
 
         let micOK = snapshot.microphone == .authorized
-        micPermDot.layer?.backgroundColor = NSColor.systemOrange.cgColor
         micPermStatus.stringValue = AppStrings.Setup.permissionNeeded
         micPermButton.title = snapshot.microphone == .notDetermined
             ? AppStrings.Setup.grantButton
@@ -625,20 +787,20 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
         let axTrusted = snapshot.accessibility == .trusted
         let postGranted = snapshot.postEvent != .denied
         let axOK = axTrusted && postGranted
-        axPermDot.layer?.backgroundColor = NSColor.systemOrange.cgColor
         axPermStatus.stringValue = (axTrusted && !postGranted)
             ? AppStrings.Setup.permissionRetoggleNeeded
             : AppStrings.Setup.permissionNeeded
         axPermRow.isHidden = axOK
 
         let inputOK = snapshot.listenEvent != .denied
-        inputPermDot.layer?.backgroundColor = NSColor.systemOrange.cgColor
         inputPermStatus.stringValue = AppStrings.Setup.permissionNeeded
         inputPermRow.isHidden = inputOK
 
+        micAxDivider.isHidden = micOK || (axOK && inputOK)
+        axInputDivider.isHidden = axOK || inputOK
+
         let anyMissing = !micOK || !axOK || !inputOK
-        permissionsDivider.isHidden = !anyMissing
-        permissionsStack.isHidden = !anyMissing
+        permissionsCard.isHidden = !anyMissing
 
         #if DEBUG
         if let qaMeterLevel {
@@ -771,9 +933,11 @@ final class SetupWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate, NSText
     }
 
     private func showStatus(_ text: String, isError: Bool) {
+        statusIcon.contentTintColor = EmberSettingsPalette.needColor(for: effectiveAppearance)
+        statusIcon.isHidden = !isError
         statusLabel.stringValue = text
-        statusLabel.textColor = isError ? .systemOrange : .secondaryLabelColor
-        statusLabel.isHidden = text.isEmpty
+        statusLabel.textColor = isError ? .labelColor : .secondaryLabelColor
+        statusRow.isHidden = text.isEmpty
         fitWindowToContent()
     }
 

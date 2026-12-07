@@ -129,6 +129,10 @@ final class AppShellCoordinatorTests: XCTestCase {
             .init(title: AppStrings.Menu.startDictation, isEnabled: false)
         )
         XCTAssertEqual(
+            AppShellCoordinator.primaryMenuItemPresentation(for: .discarded(127)),
+            .init(title: AppStrings.Menu.undoDiscard, isEnabled: true)
+        )
+        XCTAssertEqual(
             AppShellCoordinator.primaryMenuItemPresentation(for: .error(.retryable)),
             .init(title: AppStrings.Menu.retryTranscription, isEnabled: true)
         )

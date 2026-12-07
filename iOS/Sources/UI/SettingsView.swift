@@ -19,6 +19,7 @@ struct SettingsView: View {
             Form {
                 Section("API key") {
                     SecureField("gsk_…", text: $draftAPIKey)
+                        .font(.system(.body, design: .monospaced))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     Text("Stored only in this iPhone's Keychain.")
@@ -53,6 +54,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -77,6 +79,7 @@ struct SettingsView: View {
                 Text(saveError ?? "")
             }
         }
+        .tint(.primary)
     }
 
     /// The build number and the commit it was built from, when the build

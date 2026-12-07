@@ -25,6 +25,7 @@
 		357F4C8C5ABD79538626EE95 /* UploadMetricsDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52836046DE6233BAC2C6C2CC /* UploadMetricsDelegate.swift */; };
 		3650FAB8442957390F8FF04F /* IOSAppStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2A140DEAD9739D021979305 /* IOSAppStrings.swift */; };
 		3694D105AD5300E6C64ECCDB /* HotkeyMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 748C1BBDA2F2194FEBF01EFC /* HotkeyMonitorTests.swift */; };
+		41565B6FBDA3953C2592E5D8 /* CallAssistPresenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AFBC7BAF12D5F0CB15EBC5B /* CallAssistPresenceTests.swift */; };
 		419D49EB7A0C9146DA0A9A97 /* SerialRunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0353A3746920CA6925A48642 /* SerialRunnerTests.swift */; };
 		424D67E43C519FBD44E30990 /* DictationWorkflowCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED99481B3CD4AA98D4E53A31 /* DictationWorkflowCoordinator.swift */; };
 		42A9116C4FE395BB72F046AF /* ADTSTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2E7B5A8345072167B394D16 /* ADTSTests.swift */; };
@@ -39,6 +40,7 @@
 		95AF18D03D3D393DFF3C38FD /* SetupWindowCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B706011927C316F71EA16F1 /* SetupWindowCoordinatorTests.swift */; };
 		98338190BF9324093AE07730 /* AudioExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86EDF1BB1FA5B5B290C8296A /* AudioExport.swift */; };
 		990C6E591524ECD25AF8A277 /* RecordingSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 387EBB83CFCBC3FD53F74887 /* RecordingSession.swift */; };
+		9D55BE74A69AB31514594D4B /* EmberTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AB5525E84B1D0748352393F /* EmberTheme.swift */; };
 		A195DEB2BD188E683551861C /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71FFD4D11D3D8C7EB99FAC38 /* SessionStore.swift */; };
 		B05B65EA4AC165118DD4629D /* SetupWindowCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC98FC2E5761699FE2F13BD /* SetupWindowCoordinator.swift */; };
 		B393F8135CE951BFE04FCBF8 /* SessionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 922D9386748E86345E4083BC /* SessionStoreTests.swift */; };
@@ -58,6 +60,7 @@
 		DB2158EA3753554308C7ED13 /* AppStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 946C9865B161C71D4E3DC512 /* AppStrings.swift */; };
 		E0076DA83F9D1B9F9BF3BC9B /* RecordingLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 305C6103F6AC6530027112F9 /* RecordingLifecycle.swift */; };
 		EF0377FBDA1106E301F6EF1D /* DeleteConfirmation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A26C333E13D74C88F1375ED /* DeleteConfirmation.swift */; };
+		F57EABF14CDEEEA12A557135 /* CallAssistPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02E2D7FEB9084CAADB0E9832 /* CallAssistPresence.swift */; };
 		FD717EB1EA2E36CB09903537 /* PermissionServiceGuidanceMappingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8C422C69F0D709C6F1DD5DC /* PermissionServiceGuidanceMappingTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -81,6 +84,7 @@
 /* Begin PBXFileReference section */
 		0067FE2374BD2B119ABBC956 /* GroqDictate.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GroqDictate.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		00DE7481DB590DF65091BA6E /* SetupWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupWindow.swift; sourceTree = "<group>"; };
+		02E2D7FEB9084CAADB0E9832 /* CallAssistPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallAssistPresence.swift; sourceTree = "<group>"; };
 		0353A3746920CA6925A48642 /* SerialRunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SerialRunnerTests.swift; sourceTree = "<group>"; };
 		05DB0DE76801ADB10FD9D67C /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		0A26C333E13D74C88F1375ED /* DeleteConfirmation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeleteConfirmation.swift; sourceTree = "<group>"; };
@@ -95,6 +99,8 @@
 		387EBB83CFCBC3FD53F74887 /* RecordingSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingSession.swift; sourceTree = "<group>"; };
 		39658BDC555554934C00F32D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		41D35D6260EA825811F3FF69 /* GroqDictateAppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroqDictateAppModel.swift; sourceTree = "<group>"; };
+		4AB5525E84B1D0748352393F /* EmberTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmberTheme.swift; sourceTree = "<group>"; };
+		4AFBC7BAF12D5F0CB15EBC5B /* CallAssistPresenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallAssistPresenceTests.swift; sourceTree = "<group>"; };
 		52836046DE6233BAC2C6C2CC /* UploadMetricsDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadMetricsDelegate.swift; sourceTree = "<group>"; };
 		57F580D523290A401E280B89 /* SetupConfigurationControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupConfigurationControllerTests.swift; sourceTree = "<group>"; };
 		5AC98FC2E5761699FE2F13BD /* SetupWindowCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupWindowCoordinator.swift; sourceTree = "<group>"; };
@@ -248,6 +254,7 @@
 			children = (
 				275EC8D422A1F5A479BFDF18 /* AudioPreprocessor.swift */,
 				353B790FCD5D726C3BE81822 /* AudioRecorder.swift */,
+				02E2D7FEB9084CAADB0E9832 /* CallAssistPresence.swift */,
 				FA1486D8921DABF861D36301 /* FocusTracker.swift */,
 				985FE6CA57E573D06BA367F7 /* HotkeyMonitor.swift */,
 				17D1AC83CCF0FA7EB4F8E6DA /* PermissionService.swift */,
@@ -312,6 +319,7 @@
 				E48EE166C5CF5EDF1195966F /* AppDelegateLogicTests.swift */,
 				C4F60C497C657F4F15DF5E95 /* AppShellCoordinatorTests.swift */,
 				CE28824FD1911A5B8CDC11D2 /* AudioPreprocessorTests.swift */,
+				4AFBC7BAF12D5F0CB15EBC5B /* CallAssistPresenceTests.swift */,
 				C7AAAF945FBB1EF24B0DD17E /* DictationMultiPartTests.swift */,
 				748C1BBDA2F2194FEBF01EFC /* HotkeyMonitorTests.swift */,
 				F8C422C69F0D709C6F1DD5DC /* PermissionServiceGuidanceMappingTests.swift */,
@@ -337,6 +345,7 @@
 			children = (
 				B8AFBADD28B120FFF5999E29 /* ContentView.swift */,
 				0A26C333E13D74C88F1375ED /* DeleteConfirmation.swift */,
+				4AB5525E84B1D0748352393F /* EmberTheme.swift */,
 				646F95D12A4D506850C709F0 /* SessionDetailView.swift */,
 				A42E63B44CC5C2DAD5AC7322 /* SettingsView.swift */,
 			);
@@ -507,6 +516,7 @@
 				BF63497E51CAF4AEB04329FC /* AppDelegateLogicTests.swift in Sources */,
 				2ADAD5DE8727BF9163BC6564 /* AppShellCoordinatorTests.swift in Sources */,
 				D160096DFAA27F0D95592322 /* AudioPreprocessorTests.swift in Sources */,
+				41565B6FBDA3953C2592E5D8 /* CallAssistPresenceTests.swift in Sources */,
 				2F297075E3A42D9039C7AE0C /* DictationMultiPartTests.swift in Sources */,
 				3694D105AD5300E6C64ECCDB /* HotkeyMonitorTests.swift in Sources */,
 				FD717EB1EA2E36CB09903537 /* PermissionServiceGuidanceMappingTests.swift in Sources */,
@@ -527,6 +537,7 @@
 				DB2158EA3753554308C7ED13 /* AppStrings.swift in Sources */,
 				005D51645EE05FF7BA6C2447 /* AudioPreprocessor.swift in Sources */,
 				156BC8B1DC12AC8425F95585 /* AudioRecorder.swift in Sources */,
+				F57EABF14CDEEEA12A557135 /* CallAssistPresence.swift in Sources */,
 				CCF0C9CA70F08E9C93653280 /* Config.swift in Sources */,
 				424D67E43C519FBD44E30990 /* DictationWorkflowCoordinator.swift in Sources */,
 				1F8051CBD1A7B17DEEFFE9C5 /* FloatingPanel.swift in Sources */,
@@ -561,6 +572,7 @@
 				98338190BF9324093AE07730 /* AudioExport.swift in Sources */,
 				83A56B0B687658B341CD3297 /* ContentView.swift in Sources */,
 				EF0377FBDA1106E301F6EF1D /* DeleteConfirmation.swift in Sources */,
+				9D55BE74A69AB31514594D4B /* EmberTheme.swift in Sources */,
 				C1797136EC008188D0BABCCD /* GroqDictateAppModel.swift in Sources */,
 				5B1FCEE75BB5F29343889699 /* GroqDictateIOSApp.swift in Sources */,
 				3650FAB8442957390F8FF04F /* IOSAppStrings.swift in Sources */,

@@ -38,5 +38,7 @@ enum AppConstants {
         static let simulatedPasteDelay: TimeInterval = 0.2
         static let noticeDuration: TimeInterval = 1.2
         static let autoPasteBlockedNoticeDuration: TimeInterval = 2.4
+        static let discardUndoDuration: TimeInterval = 5.0
+        static let undoableDiscardMinSeconds: TimeInterval = 10.0
     }
 }

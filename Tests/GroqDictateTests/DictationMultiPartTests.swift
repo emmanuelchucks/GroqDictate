@@ -274,6 +274,124 @@ final class DictationMultiPartTests: XCTestCase {
         XCTAssertEqual(pastedText, "Part zero. Part one.")
     }
 
+    @MainActor
+    func testCompletedPartTickUpdatesDuringLiveRecording() async throws {
+        let part0URL = try makeDummyFile("part-00.wav")
+        let part1URL = try makeDummyFile("part-01.wav")
+        var observedPartCounts: [Int] = []
+
+        let coordinator = makeCoordinator(
+            transcribeAudio: { url, _, _ in
+                GroqTranscript(text: "Done \(url.lastPathComponent)", segments: [], duration: 300)
+            },
+            writeClipboard: { _ in true },
+            onCompletedParts: { observedPartCounts.append($0) }
+        )
+
+        coordinator.beginSimulatedRecordingForTesting()
+        coordinator.receiveRolledPartForTesting(.init(index: 0, fileURL: part0URL))
+        try await waitUntil { observedPartCounts.contains(1) }
+
+        coordinator.receiveRolledPartForTesting(.init(index: 1, fileURL: part1URL))
+        try await waitUntil { observedPartCounts.contains(2) }
+
+        XCTAssertEqual(observedPartCounts, [0, 1, 2])
+    }
+
+    @MainActor
+    func testEscapeOnShortTakeCancelsImmediatelyWithoutUndo() {
+        var shownDiscarded: [TimeInterval] = []
+        let coordinator = makeCoordinator(
+            transcribeAudio: { _, _, _ in GroqTranscript(text: "", segments: [], duration: 0) },
+            writeClipboard: { _ in true },
+            onDiscarded: { shownDiscarded.append($0) }
+        )
+
+        coordinator.beginSimulatedRecordingForTesting(startedAgo: 4.0)
+        coordinator.handleEscape(source: "global_escape")
+
+        XCTAssertEqual(coordinator.state, .idle)
+        XCTAssertTrue(shownDiscarded.isEmpty)
+    }
+
+    @MainActor
+    func testEscapeOnLongTakeOffersUndoAndRightCommandRecoversTranscript() async throws {
+        let part0URL = try makeDummyFile("part-00.wav")
+        var shownDiscarded: [TimeInterval] = []
+        var pastedText: String?
+        let pastedExp = expectation(description: "recovered after undo")
+
+        let coordinator = makeCoordinator(
+            transcribeAudio: { _, _, _ in
+                GroqTranscript(text: "Saved from accidental escape.", segments: [], duration: 127)
+            },
+            writeClipboard: { text in
+                pastedText = text
+                pastedExp.fulfill()
+                return true
+            },
+            onDiscarded: { shownDiscarded.append($0) }
+        )
+
+        coordinator.beginSimulatedRecordingForTesting(startedAgo: 127.0)
+        coordinator.handleEscape(source: "global_escape")
+
+        if case .discarded(let elapsed) = coordinator.state {
+            XCTAssertEqual(elapsed, 127.0, accuracy: 0.5)
+        } else {
+            XCTFail("Expected .discarded state, got \(coordinator.state)")
+        }
+        XCTAssertEqual(shownDiscarded.count, 1)
+
+        coordinator.deliverSimulatedDiscardFinalPartForTesting(.init(index: 0, fileURL: part0URL))
+        coordinator.toggle(source: "right_command")
+
+        await fulfillment(of: [pastedExp], timeout: 3.0)
+        XCTAssertEqual(pastedText, "Saved from accidental escape.")
+    }
+
+    @MainActor
+    func testSecondEscapeOrExpiryConfirmsDiscardAndClearsSessionParts() throws {
+        let part0URL = try makeDummyFile("part-00.wav")
+        var scheduledWork: [() -> Void] = []
+
+        let coordinator = makeCoordinator(
+            transcribeAudio: { _, _, _ in GroqTranscript(text: "", segments: [], duration: 0) },
+            writeClipboard: { _ in true },
+            dispatchAfter: { _, work in scheduledWork.append(work) }
+        )
+
+        // Second Esc confirms immediately.
+        coordinator.beginSimulatedRecordingForTesting(startedAgo: 35.0)
+        coordinator.handleEscape(source: "global_escape")
+        coordinator.deliverSimulatedDiscardFinalPartForTesting(.init(index: 0, fileURL: part0URL))
+        XCTAssertEqual(coordinator.sessionParts.count, 1)
+
+        coordinator.handleEscape(source: "global_escape")
+        XCTAssertEqual(coordinator.state, .idle)
+        XCTAssertTrue(coordinator.sessionParts.isEmpty)
+
+        // Timer expiry also confirms discard.
+        scheduledWork.removeAll()
+        coordinator.beginSimulatedRecordingForTesting(startedAgo: 35.0)
+        coordinator.handleEscape(source: "global_escape")
+        XCTAssertEqual(scheduledWork.count, 1)
+        scheduledWork.first?()
+        XCTAssertEqual(coordinator.state, .idle)
+    }
+
+    @MainActor
+    func testCallAssistActiveSuppressesIdleRightCommand() {
+        let coordinator = makeCoordinator(
+            transcribeAudio: { _, _, _ in GroqTranscript(text: "", segments: [], duration: 0) },
+            writeClipboard: { _ in true },
+            isCallAssistActive: { true }
+        )
+
+        coordinator.toggle(source: "right_command")
+        XCTAssertEqual(coordinator.state, .idle)
+    }
+
     // MARK: - Helpers
 
     private func makeDummyFile(_ name: String) throws -> URL {
@@ -290,7 +408,11 @@ final class DictationMultiPartTests: XCTestCase {
         loadSpellingFixes: @escaping () -> String = { "" },
         showSettings: @escaping () -> Void = {},
         writeClipboard: @escaping (String) -> Bool,
-        onError: @escaping (String, WaveformView.ErrorAction) -> Void = { _, _ in }
+        onError: @escaping (String, WaveformView.ErrorAction) -> Void = { _, _ in },
+        onDiscarded: @escaping (TimeInterval) -> Void = { _ in },
+        onCompletedParts: @escaping (Int) -> Void = { _ in },
+        isCallAssistActive: @escaping () -> Bool = { false },
+        dispatchAfter: @escaping (TimeInterval, @escaping () -> Void) -> Void = { _, _ in }
     ) -> DictationWorkflowCoordinator {
         DictationWorkflowCoordinator(
             recorder: AudioRecorder(),
@@ -307,11 +429,14 @@ final class DictationMultiPartTests: XCTestCase {
                 orderFrontPanel: {},
                 showError: onError,
                 showNotice: { _, _ in },
+                showDiscarded: onDiscarded,
                 showProcessing: {},
                 showStartingMic: { _ in },
-                showRecording: { _ in }
+                showRecording: { _ in },
+                updateCompletedParts: onCompletedParts
             ),
-            dispatchAfter: { _, _ in }
+            isCallAssistActive: isCallAssistActive,
+            dispatchAfter: dispatchAfter
         )
     }
 

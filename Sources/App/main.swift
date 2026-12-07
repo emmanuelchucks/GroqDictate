@@ -68,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch workflow.state {
         case .idle:
             setupCoordinator.show(isOnboarding: !Config.hasAPIKey)
-        case .recording, .processing, .pendingPaste, .notice, .error:
+        case .recording, .processing, .pendingPaste, .notice, .discarded, .error:
             workflow.presentRuntimePanelForReopen()
         }
         return false
@@ -253,6 +253,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.panel.waveformView.showNotice(message, tone: tone)
                     self?.panel.show()
                 },
+                showDiscarded: { [weak self] duration in
+                    self?.panel.waveformView.showDiscarded(duration: duration)
+                    self?.panel.show()
+                },
                 showProcessing: { [weak self] in
                     self?.panel.waveformView.setProcessing()
                 },
@@ -263,6 +267,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showRecording: { [weak self] recorder in
                     self?.panel.waveformView.setRecording(levelSource: recorder)
                     self?.panel.show()
+                },
+                updateCompletedParts: { [weak self] count in
+                    self?.panel.waveformView.setCompletedParts(count)
                 }
             )
         )
@@ -449,23 +456,31 @@ private enum QARenderRunner {
         panel.waveformView.applyQASnapshot(startingMic: true)
         snapView2x(panel.waveformView, "s01_panel_starting_mic.png")
 
-        // s02: Recording (fixed 320x86, live white bars + steady red dot + Recording 0:14 + Esc)
+        // s02: Recording (Ember 320x86, vermilion hairlines + 31pt timer + Recording + esc)
         panel.waveformView.applyQASnapshot(recordingLevels: sampleLevels, durationSeconds: 14)
         snapView2x(panel.waveformView, "s02_panel_recording.png")
 
-        // s03: Transcribing (fixed 320x86, calm blue wave + steady blue dot + Transcribing 0:14 + Esc)
-        panel.waveformView.applyQASnapshot(processingPhase: 1.8, durationSeconds: 14)
+        // s02b: Long recording with 2 background parts transcribed (tick beside timer)
+        panel.waveformView.applyQASnapshot(recordingLevels: sampleLevels, durationSeconds: 614, completedParts: 2)
+        snapView2x(panel.waveformView, "s02b_panel_recording_parts.png")
+
+        // s03: Transcribing (Ember 320x86, white sweeping hairlines + Transcribing + esc)
+        panel.waveformView.applyQASnapshot(processingPhase: 0.55, durationSeconds: 14)
         snapView2x(panel.waveformView, "s03_panel_transcribing.png")
 
-        // s04: Copied (same 320x86, frozen dimmed bars + green dot + Copied 0:14, clears itself)
+        // s04: Copied (same 320x86, settled hairlines + white check + Copied)
         panel.waveformView.applyQASnapshot(settledLevels: sampleLevels, durationSeconds: 14)
         panel.waveformView.showNotice(AppStrings.Panel.copiedToClipboard, tone: .success)
         snapView2x(panel.waveformView, "s04_panel_copied.png")
 
-        // s05: Auto-paste blocked (same 320x86, frozen dimmed bars + green dot + Copied · press ⌘V)
+        // s05: Auto-paste blocked (same 320x86, settled hairlines + white check + Copied · press ⌘V)
         panel.waveformView.applyQASnapshot(settledLevels: sampleLevels, durationSeconds: 14)
         panel.waveformView.showNotice(AppStrings.Panel.copiedToClipboardAutoPasteDenied, tone: .success)
         snapView2x(panel.waveformView, "s05_panel_copied_autopaste_blocked.png")
+
+        // s05b: Discarded long take with Undo pill
+        panel.waveformView.showDiscarded(duration: 127)
+        snapView2x(panel.waveformView, "s05b_panel_discarded_undo.png")
 
         // s06: Error with single Retry pill (same 320x86, frozen dimmed bars + orange dot + Check connection + Retry)
         panel.waveformView.applyQASnapshot(settledLevels: sampleLevels, durationSeconds: 14)

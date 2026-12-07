@@ -103,7 +103,7 @@ final class AppShellCoordinator: NSObject, NSMenuDelegate, NSMenuItemValidation 
             symbolName = "waveform.circle"
         case .error:
             symbolName = "exclamationmark.circle"
-        case .idle, .notice:
+        case .idle, .notice, .discarded:
             symbolName = "waveform"
         }
         let img = NSImage(
@@ -180,6 +180,8 @@ final class AppShellCoordinator: NSObject, NSMenuDelegate, NSMenuItemValidation 
             return .init(title: AppStrings.Menu.startDictation, isEnabled: true)
         case .stopAndTranscribe:
             return .init(title: AppStrings.Menu.stopDictation, isEnabled: true)
+        case .undoDiscard:
+            return .init(title: AppStrings.Menu.undoDiscard, isEnabled: true)
         case .handleError(.retryable):
             return .init(title: AppStrings.Menu.retryTranscription, isEnabled: true)
         case .handleError(.tooLarge):

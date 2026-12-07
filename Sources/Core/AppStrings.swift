@@ -9,6 +9,7 @@ enum AppStrings {
     enum Menu {
         static let startDictation = "Start Dictation (Right ⌘)"
         static let stopDictation = "Stop Dictation (Right ⌘)"
+        static let undoDiscard = "Undo Discard (Right ⌘)"
         static let retryTranscription = "Retry Transcription (Right ⌘)"
         static let newDictation = "New Dictation (Right ⌘)"
         static let openSettingsAction = "Open Settings…"
@@ -49,19 +50,24 @@ enum AppStrings {
         static let copiedToClipboard = "Copied"
         static let copiedToClipboardAutoPasteDenied = "Copied · press ⌘V"
         static let clipboardWriteFailed = "Clipboard unavailable"
-        static let escHint = "Esc"
+        static let escHint = "esc"
         static let retry = "Retry"
         static let newRecording = "New"
         static let settings = "Settings"
+        static let undo = "Undo"
+        static let undoHint = "Right ⌘ to undo"
+        static func discarded(_ duration: String) -> String { "Discarded \(duration)" }
     }
 
     enum Setup {
         static let title = "GroqDictate Settings"
-        static let apiKeyLabel = "Groq API Key"
+        static let apiKeyLabel = "Groq API key"
         static let modelLabel = "Model"
         static let micLabel = "Microphone"
-        static let inputGainLabel = "Input Gain"
-        static let spellingFixesLabel = "Spelling Fixes"
+        static let levelLabel = "Level"
+        static let inputGainLabel = "Input gain"
+        static let spellingFixesLabel = "Spelling fixes"
+        static let spellingFixesSublabel = "One per line"
         static let spellingFixesHint = "One per line, e.g. Groq: grog, grok"
         static let keyHint = "Stored in Keychain · console.groq.com"
         static let save = "Save"
@@ -73,7 +79,7 @@ enum AppStrings {
         static let permissionInputMonitoring = "Input Monitoring"
         static let permissionAllowed = "Allowed"
         static let permissionNeeded = "Permission needed"
-        static let permissionRetoggleNeeded = "Re-toggle in Settings"
+        static let permissionRetoggleNeeded = "Re-toggle"
         static let grantButton = "Grant"
         static let privacySettingsButton = "Privacy Settings"
 

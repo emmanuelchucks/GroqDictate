@@ -2,6 +2,17 @@ import Cocoa
 import GroqDictateCore
 import QuartzCore
 
+private enum EmberHUDPalette {
+    static let background = NSColor(srgbRed: 16.0 / 255.0, green: 14.0 / 255.0, blue: 13.0 / 255.0, alpha: 0.97)
+    static let ink = NSColor(srgbRed: 243.0 / 255.0, green: 239.0 / 255.0, blue: 234.0 / 255.0, alpha: 1.0)
+    static let inkSecondary = ink.withAlphaComponent(0.62)
+    static let inkTertiary = ink.withAlphaComponent(0.38)
+    static let border = ink.withAlphaComponent(0.12)
+    static let live = NSColor(srgbRed: 244.0 / 255.0, green: 76.0 / 255.0, blue: 0.0 / 255.0, alpha: 1.0)
+    static let need = NSColor(srgbRed: 255.0 / 255.0, green: 178.0 / 255.0, blue: 36.0 / 255.0, alpha: 1.0)
+    static let buttonHover = NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+}
+
 final class FloatingPanel: NSPanel {
     let waveformView: WaveformView
 
@@ -51,7 +62,8 @@ final class FloatingPanel: NSPanel {
     }
 }
 
-/// Lightweight 60fps waveform canvas so CADisplayLink only invalidates the bars strip.
+/// Hairline 60fps waveform canvas matching Ember's two-signal language:
+/// vermilion while live, ink sweep while transcribing, dimmed ink when settled.
 final class WaveformBarsView: NSView {
     enum Mode {
         case idle
@@ -61,14 +73,14 @@ final class WaveformBarsView: NSView {
         case settled
     }
 
-    private let barCount = 48
+    private let bufferCapacity = 72
     private var barHeights: [CGFloat]
     private var barWriteHead = 0
     private var mode: Mode = .idle
     private var processingPhase: CGFloat = 0
 
     override init(frame frameRect: NSRect) {
-        self.barHeights = Array(repeating: 0, count: 48)
+        self.barHeights = Array(repeating: 0, count: 72)
         super.init(frame: frameRect)
         wantsLayer = true
     }
@@ -77,7 +89,7 @@ final class WaveformBarsView: NSView {
 
     func reset(mode: Mode) {
         self.mode = mode
-        barHeights = Array(repeating: 0, count: barCount)
+        barHeights = Array(repeating: 0, count: bufferCapacity)
         barWriteHead = 0
         processingPhase = 0
         needsDisplay = true
@@ -90,25 +102,31 @@ final class WaveformBarsView: NSView {
 
     func pushLevel(_ level: CGFloat) {
         barHeights[barWriteHead] = max(0, min(1, level))
-        barWriteHead = (barWriteHead + 1) % barCount
+        barWriteHead = (barWriteHead + 1) % bufferCapacity
         needsDisplay = true
     }
 
     func advanceProcessing(dt: CFTimeInterval) {
-        processingPhase += CGFloat(dt) * 2.6
-        if processingPhase > .pi * 200 {
-            processingPhase.formTruncatingRemainder(dividingBy: .pi * 2)
+        processingPhase += CGFloat(dt) * 0.55
+        if processingPhase > 100 {
+            processingPhase.formTruncatingRemainder(dividingBy: 1.3)
         }
         needsDisplay = true
     }
 
     #if DEBUG
-    func setSnapshotBars(_ levels: [CGFloat], mode: Mode, processingPhase: CGFloat = 1.4) {
+    func setSnapshotBars(_ levels: [CGFloat], mode: Mode, processingPhase: CGFloat = 0.55) {
         self.mode = mode
         self.processingPhase = processingPhase
         self.barWriteHead = 0
-        for i in 0..<barCount {
-            barHeights[i] = i < levels.count ? max(0, min(1, levels[i])) : 0
+        for i in 0..<bufferCapacity {
+            if levels.isEmpty {
+                barHeights[i] = 0
+            } else {
+                let srcIndex = Int(CGFloat(i) / CGFloat(bufferCapacity) * CGFloat(levels.count))
+                let clamped = min(levels.count - 1, max(0, srcIndex))
+                barHeights[i] = max(0, min(1, levels[clamped]))
+            }
         }
         needsDisplay = true
     }
@@ -117,90 +135,122 @@ final class WaveformBarsView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let rect = bounds
-        guard rect.width > 0, rect.height > 0 else { return }
+        guard rect.width > 4, rect.height > 4 else { return }
 
-        let slotWidth = rect.width / CGFloat(barCount)
-        let gap: CGFloat = 2.0
-        let barWidth = max(1.5, slotWidth - gap)
-        let minBarHeight: CGFloat = 2.5
+        let pitch: CGFloat = 3.0
+        let strokeWidth: CGFloat = 1.5
+        let count = max(12, Int(floor(rect.width / pitch)))
+        let totalSpan = CGFloat(count - 1) * pitch
+        let startX = rect.minX + (rect.width - totalSpan) / 2.0
+        let midY = rect.midY
+        let maxHalfH = max(strokeWidth / 2.0, rect.height / 2.0 - strokeWidth / 2.0)
+
+        ctx.setLineWidth(strokeWidth)
+        ctx.setLineCap(.round)
 
         switch mode {
         case .idle, .startingMic:
-            ctx.setFillColor(NSColor(calibratedWhite: 1.0, alpha: 0.18).cgColor)
-            for i in 0..<barCount {
-                let x = rect.minX + CGFloat(i) * slotWidth + gap / 2
-                let barRect = CGRect(x: x, y: rect.midY - minBarHeight / 2, width: barWidth, height: minBarHeight)
-                let radius = min(barWidth / 2, minBarHeight / 2)
-                ctx.addPath(CGPath(roundedRect: barRect, cornerWidth: radius, cornerHeight: radius, transform: nil))
-                ctx.fillPath()
+            ctx.setFillColor(EmberHUDPalette.ink.withAlphaComponent(0.36).cgColor)
+            let radius = strokeWidth / 2.0
+            for i in 0..<count {
+                let x = startX + CGFloat(i) * pitch
+                ctx.fillEllipse(in: CGRect(x: x - radius, y: midY - radius, width: strokeWidth, height: strokeWidth))
             }
 
         case .recording:
-            for i in 0..<barCount {
-                let index = (barWriteHead + i) % barCount
-                let level = barHeights[index]
-                let barHeight = max(minBarHeight, level * rect.height)
-                let x = rect.minX + CGFloat(i) * slotWidth + gap / 2
-                let alpha: CGFloat = level > 0.02 ? (0.40 + level * 0.60) : 0.22
-                ctx.setFillColor(NSColor(calibratedWhite: 1.0, alpha: alpha).cgColor)
+            for i in 0..<count {
+                let offsetFromEnd = count - 1 - i
+                let sampleIndex = (barWriteHead - 1 - offsetFromEnd % bufferCapacity + bufferCapacity * 2) % bufferCapacity
+                let level = barHeights[sampleIndex]
+                let edge = pow(sin(.pi * (CGFloat(i) + 0.5) / CGFloat(count)), 0.6)
+                let amplitude = max(strokeWidth / 2.0, (0.08 + 0.92 * level) * edge * maxHalfH)
+                let alpha: CGFloat = level > 0.02 ? (0.55 + 0.45 * level) : 0.42
+                ctx.setStrokeColor(EmberHUDPalette.live.withAlphaComponent(alpha).cgColor)
 
-                let barRect = CGRect(x: x, y: rect.midY - barHeight / 2, width: barWidth, height: barHeight)
-                let radius = min(barWidth / 2, barHeight / 2)
-                ctx.addPath(CGPath(roundedRect: barRect, cornerWidth: radius, cornerHeight: radius, transform: nil))
-                ctx.fillPath()
+                let x = startX + CGFloat(i) * pitch
+                ctx.move(to: CGPoint(x: x, y: midY - amplitude))
+                ctx.addLine(to: CGPoint(x: x, y: midY + amplitude))
+                ctx.strokePath()
             }
 
         case .processing:
-            let blue = NSColor.systemBlue
-            for i in 0..<barCount {
-                let norm = CGFloat(i) / CGFloat(max(1, barCount - 1))
-                let envelope = sin(norm * .pi)
-                let wave = 0.5 + 0.5 * sin(Double(i) * 0.32 - Double(processingPhase))
-                let heightFrac = (0.14 + 0.52 * CGFloat(wave)) * (0.35 + 0.65 * envelope)
-                let barHeight = max(minBarHeight, heightFrac * rect.height)
-                let alpha = 0.26 + 0.64 * CGFloat(wave) * (0.45 + 0.55 * envelope)
-                ctx.setFillColor(blue.withAlphaComponent(alpha).cgColor)
+            let sweepCycle = processingPhase.truncatingRemainder(dividingBy: 1.3)
+            let sweepCenter = (sweepCycle - 0.15) * rect.width
+            let sweepSigma = max(16.0, rect.width * 0.16)
+            for i in 0..<count {
+                let x = startX + CGFloat(i) * pitch
+                let edge = pow(sin(.pi * (CGFloat(i) + 0.5) / CGFloat(count)), 0.6)
+                let baseShape = Self.calmEnvelope(index: i)
+                let amplitude = max(strokeWidth / 2.0, baseShape * edge * maxHalfH)
+                let dist = (x - sweepCenter) / sweepSigma
+                let glow = 0.28 + 0.72 * exp(-(dist * dist))
+                ctx.setStrokeColor(EmberHUDPalette.ink.withAlphaComponent(glow).cgColor)
 
-                let x = rect.minX + CGFloat(i) * slotWidth + gap / 2
-                let barRect = CGRect(x: x, y: rect.midY - barHeight / 2, width: barWidth, height: barHeight)
-                let radius = min(barWidth / 2, barHeight / 2)
-                ctx.addPath(CGPath(roundedRect: barRect, cornerWidth: radius, cornerHeight: radius, transform: nil))
-                ctx.fillPath()
+                ctx.move(to: CGPoint(x: x, y: midY - amplitude))
+                ctx.addLine(to: CGPoint(x: x, y: midY + amplitude))
+                ctx.strokePath()
             }
 
         case .settled:
-            for i in 0..<barCount {
-                let index = (barWriteHead + i) % barCount
-                let level = barHeights[index]
-                let barHeight = max(minBarHeight, level * rect.height * 0.85)
-                let x = rect.minX + CGFloat(i) * slotWidth + gap / 2
-                let alpha: CGFloat = level > 0.02 ? 0.26 : 0.16
-                ctx.setFillColor(NSColor(calibratedWhite: 1.0, alpha: alpha).cgColor)
-
-                let barRect = CGRect(x: x, y: rect.midY - barHeight / 2, width: barWidth, height: barHeight)
-                let radius = min(barWidth / 2, barHeight / 2)
-                ctx.addPath(CGPath(roundedRect: barRect, cornerWidth: radius, cornerHeight: radius, transform: nil))
-                ctx.fillPath()
+            let hasSignal = barHeights.contains { $0 > 0.03 }
+            ctx.setStrokeColor(EmberHUDPalette.ink.withAlphaComponent(0.42).cgColor)
+            for i in 0..<count {
+                let edge = pow(sin(.pi * (CGFloat(i) + 0.5) / CGFloat(count)), 0.6)
+                let level: CGFloat
+                if hasSignal {
+                    let offsetFromEnd = count - 1 - i
+                    let sampleIndex = (barWriteHead - 1 - offsetFromEnd % bufferCapacity + bufferCapacity * 2) % bufferCapacity
+                    level = 0.12 + 0.78 * barHeights[sampleIndex]
+                } else {
+                    level = Self.calmEnvelope(index: i) * 0.85
+                }
+                let amplitude = max(strokeWidth / 2.0, level * edge * maxHalfH)
+                let x = startX + CGFloat(i) * pitch
+                ctx.move(to: CGPoint(x: x, y: midY - amplitude))
+                ctx.addLine(to: CGPoint(x: x, y: midY + amplitude))
+                ctx.strokePath()
             }
         }
     }
+
+    private static func calmEnvelope(index i: Int) -> CGFloat {
+        let a = 0.5 + 0.5 * sin(Double(i) * 0.42 + 1.1)
+        let b = 0.5 + 0.5 * sin(Double(i) * 0.19 + 0.4)
+        return CGFloat(0.24 + 0.66 * (0.6 * a + 0.4 * b))
+    }
 }
 
-/// Action pill with its own localized hover state (does not brighten on unrelated panel hover).
+/// Inverted Ember pill button (#F3EFEA surface, #100E0D label) for error actions and Undo.
 private final class HUDPillButton: NSButton {
     private var hoverArea: NSTrackingArea?
+
+    override var title: String {
+        didSet { updateStyledTitle() }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         isBordered = false
         wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.10).cgColor
-        font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        contentTintColor = NSColor(calibratedWhite: 0.90, alpha: 1)
+        layer?.cornerRadius = 10
+        layer?.backgroundColor = EmberHUDPalette.ink.cgColor
+        font = NSFont.systemFont(ofSize: 13, weight: .semibold)
     }
 
     required init?(coder: NSCoder) { nil }
+
+    private func updateStyledTitle() {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        attributedTitle = NSAttributedString(
+            string: title,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+                .foregroundColor: EmberHUDPalette.background,
+                .paragraphStyle: paragraph
+            ]
+        )
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -216,11 +266,11 @@ private final class HUDPillButton: NSButton {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        layer?.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.18).cgColor
+        layer?.backgroundColor = EmberHUDPalette.buttonHover.cgColor
     }
 
     override func mouseExited(with event: NSEvent) {
-        layer?.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.10).cgColor
+        layer?.backgroundColor = EmberHUDPalette.ink.cgColor
     }
 }
 
@@ -243,6 +293,7 @@ final class WaveformView: NSView {
         case recording
         case processing
         case notice(message: String, tone: NoticeTone)
+        case discarded(duration: TimeInterval)
         case error(message: String, action: ErrorAction)
     }
 
@@ -251,6 +302,7 @@ final class WaveformView: NSView {
     private var displayState: DisplayState = .idle
     private var recordingStartedAt: CFTimeInterval?
     private var capturedDurationSeconds: TimeInterval = 0
+    private var completedPartCount: Int = 0
 
     private var animationDisplayLink: CADisplayLink?
     private var lastTickTime: CFTimeInterval?
@@ -262,20 +314,23 @@ final class WaveformView: NSView {
     private var activeAnimationState: DisplayState = .idle
     private weak var levelSource: AudioRecorder?
 
+    private let timerLabel = NSTextField(labelWithString: "0:00")
+    private let partTickIcon = NSImageView()
+    private let partTickCountLabel = NSTextField(labelWithString: "")
     private let barsView = WaveformBarsView()
-    private let statusDot = NSView()
+    private let statusIconView = NSImageView()
     private let statusLabel = NSTextField(labelWithString: "")
-    private let durationLabel = NSTextField(labelWithString: "")
+    private let subStatusLabel = NSTextField(labelWithString: "")
     private let hintLabel = NSTextField(labelWithString: "")
     private let actionButton = HUDPillButton(frame: .zero)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 16
-        layer?.backgroundColor = NSColor(calibratedWhite: 0.08, alpha: 0.94).cgColor
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.11).cgColor
+        layer?.cornerRadius = 22
+        layer?.backgroundColor = EmberHUDPalette.background.cgColor
+        layer?.borderWidth = 0.5
+        layer?.borderColor = EmberHUDPalette.border.cgColor
         setupSubviews()
         applyDisplayState()
     }
@@ -289,6 +344,7 @@ final class WaveformView: NSView {
         displayState = .startingMic
         recordingStartedAt = nil
         capturedDurationSeconds = 0
+        completedPartCount = 0
         lastRenderedSecond = -1
         barsView.reset(mode: .startingMic)
         applyDisplayState()
@@ -318,6 +374,15 @@ final class WaveformView: NSView {
         startAnimating()
     }
 
+    func setCompletedParts(_ count: Int) {
+        let clamped = max(0, count)
+        guard clamped != completedPartCount else { return }
+        completedPartCount = clamped
+        if case .recording = displayState {
+            applyDisplayState()
+        }
+    }
+
     func setProcessing() {
         if let started = recordingStartedAt {
             capturedDurationSeconds = max(0, CACurrentMediaTime() - started)
@@ -333,6 +398,7 @@ final class WaveformView: NSView {
         displayState = .idle
         recordingStartedAt = nil
         capturedDurationSeconds = 0
+        completedPartCount = 0
         lastRenderedSecond = -1
         stopAnimating()
         barsView.reset(mode: .idle)
@@ -341,6 +407,15 @@ final class WaveformView: NSView {
 
     func showNotice(_ message: String, tone: NoticeTone = .success) {
         displayState = .notice(message: message, tone: tone)
+        stopAnimating()
+        barsView.setModePreservingBars(.settled)
+        applyDisplayState()
+    }
+
+    func showDiscarded(duration: TimeInterval) {
+        capturedDurationSeconds = duration
+        recordingStartedAt = nil
+        displayState = .discarded(duration: duration)
         stopAnimating()
         barsView.setModePreservingBars(.settled)
         applyDisplayState()
@@ -359,10 +434,12 @@ final class WaveformView: NSView {
         recordingLevels: [CGFloat]? = nil,
         processingPhase: CGFloat? = nil,
         settledLevels: [CGFloat]? = nil,
-        durationSeconds: TimeInterval = 0
+        durationSeconds: TimeInterval = 0,
+        completedParts: Int = 0
     ) {
         stopAnimating()
         capturedDurationSeconds = durationSeconds
+        completedPartCount = completedParts
         recordingStartedAt = nil
         if startingMic {
             displayState = .startingMic
@@ -378,8 +455,7 @@ final class WaveformView: NSView {
         }
         applyDisplayState()
         if case .recording = displayState {
-            durationLabel.stringValue = Self.formatDuration(durationSeconds)
-            durationLabel.isHidden = false
+            timerLabel.stringValue = Self.formatDuration(durationSeconds)
             needsLayout = true
         }
     }
@@ -459,100 +535,152 @@ final class WaveformView: NSView {
                 let wholeSec = Int(elapsed)
                 if wholeSec != lastRenderedSecond {
                     lastRenderedSecond = wholeSec
-                    durationLabel.stringValue = Self.formatDuration(elapsed)
+                    timerLabel.stringValue = Self.formatDuration(elapsed)
                     needsLayout = true
                 }
             }
         case .processing:
             barsView.advanceProcessing(dt: dt)
-        case .idle, .notice, .error:
+        case .idle, .notice, .discarded, .error:
             break
         }
     }
 
     private func setupSubviews() {
-        statusDot.wantsLayer = true
-        statusDot.layer?.cornerRadius = 3.5
+        timerLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 31, weight: .semibold)
+        timerLabel.textColor = EmberHUDPalette.ink
+        timerLabel.lineBreakMode = .byClipping
 
-        statusLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        statusLabel.textColor = NSColor(calibratedWhite: 0.92, alpha: 1)
+        if let checkImg = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil) {
+            let config = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .bold)
+            partTickIcon.image = checkImg.withSymbolConfiguration(config)
+        }
+        partTickIcon.contentTintColor = EmberHUDPalette.inkSecondary
+        partTickIcon.imageScaling = .scaleNone
+
+        partTickCountLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        partTickCountLabel.textColor = EmberHUDPalette.inkSecondary
+
+        statusIconView.imageScaling = .scaleNone
+
+        statusLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        statusLabel.textColor = EmberHUDPalette.inkSecondary
         statusLabel.lineBreakMode = .byTruncatingTail
 
-        durationLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
-        durationLabel.textColor = NSColor(calibratedWhite: 0.54, alpha: 1)
+        subStatusLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        subStatusLabel.textColor = EmberHUDPalette.inkSecondary
+        subStatusLabel.lineBreakMode = .byTruncatingTail
 
-        hintLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        hintLabel.textColor = NSColor(calibratedWhite: 0.46, alpha: 1)
+        hintLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        hintLabel.textColor = EmberHUDPalette.inkTertiary
         hintLabel.alignment = .right
         hintLabel.stringValue = AppStrings.Panel.escHint
 
         actionButton.target = self
         actionButton.action = #selector(actionTapped)
 
-        for view: NSView in [barsView, statusDot, statusLabel, durationLabel, hintLabel, actionButton] {
+        for view: NSView in [
+            timerLabel,
+            partTickIcon,
+            partTickCountLabel,
+            barsView,
+            statusIconView,
+            statusLabel,
+            subStatusLabel,
+            hintLabel,
+            actionButton
+        ] {
             addSubview(view)
         }
     }
 
     private func applyDisplayState() {
-        actionButton.isHidden = true
+        timerLabel.isHidden = true
+        partTickIcon.isHidden = true
+        partTickCountLabel.isHidden = true
+        barsView.isHidden = true
+        statusIconView.isHidden = true
+        statusLabel.isHidden = true
+        subStatusLabel.isHidden = true
         hintLabel.isHidden = true
-        durationLabel.isHidden = true
-        statusLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        statusLabel.textColor = NSColor(calibratedWhite: 0.92, alpha: 1)
+        actionButton.isHidden = true
+
+        timerLabel.textColor = EmberHUDPalette.ink
+        statusLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        statusLabel.textColor = EmberHUDPalette.inkSecondary
 
         switch displayState {
         case .idle:
-            statusDot.isHidden = true
-            statusLabel.isHidden = true
+            break
 
         case .startingMic:
-            statusDot.isHidden = false
-            statusDot.layer?.backgroundColor = NSColor(calibratedWhite: 0.42, alpha: 1).cgColor
+            timerLabel.isHidden = false
+            timerLabel.textColor = EmberHUDPalette.inkTertiary
+            timerLabel.stringValue = Self.formatDuration(0)
+            barsView.isHidden = false
             statusLabel.isHidden = false
-            statusLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-            statusLabel.textColor = NSColor(calibratedWhite: 0.56, alpha: 1)
             statusLabel.stringValue = AppStrings.Panel.startingMic
             hintLabel.isHidden = false
 
         case .recording:
-            statusDot.isHidden = false
-            statusDot.layer?.backgroundColor = NSColor.systemRed.cgColor
-            statusLabel.isHidden = false
-            statusLabel.stringValue = AppStrings.Panel.recording
-            durationLabel.isHidden = false
-            durationLabel.stringValue = Self.formatDuration(
+            timerLabel.isHidden = false
+            timerLabel.stringValue = Self.formatDuration(
                 recordingStartedAt.map { max(0, CACurrentMediaTime() - $0) } ?? capturedDurationSeconds
             )
+            if completedPartCount > 0 {
+                partTickIcon.isHidden = false
+                if completedPartCount > 1 {
+                    partTickCountLabel.isHidden = false
+                    partTickCountLabel.stringValue = "\(completedPartCount)"
+                }
+            }
+            barsView.isHidden = false
+            statusLabel.isHidden = false
+            statusLabel.stringValue = AppStrings.Panel.recording
             hintLabel.isHidden = false
 
         case .processing:
-            statusDot.isHidden = false
-            statusDot.layer?.backgroundColor = NSColor.systemBlue.cgColor
+            timerLabel.isHidden = false
+            timerLabel.stringValue = Self.formatDuration(capturedDurationSeconds)
+            barsView.isHidden = false
             statusLabel.isHidden = false
             statusLabel.stringValue = AppStrings.Panel.transcribing
-            if capturedDurationSeconds >= 0.5 {
-                durationLabel.isHidden = false
-                durationLabel.stringValue = Self.formatDuration(capturedDurationSeconds)
-            }
             hintLabel.isHidden = false
 
         case .notice(let message, let tone):
-            statusDot.isHidden = false
-            statusDot.layer?.backgroundColor = (tone == .success ? NSColor.systemGreen : NSColor.systemOrange).cgColor
-            statusLabel.isHidden = false
-            statusLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-            statusLabel.stringValue = message
-            if tone == .success && capturedDurationSeconds >= 0.5 && message == AppStrings.Panel.copiedToClipboard {
-                durationLabel.isHidden = false
-                durationLabel.stringValue = Self.formatDuration(capturedDurationSeconds)
+            timerLabel.isHidden = false
+            timerLabel.stringValue = Self.formatDuration(capturedDurationSeconds)
+            barsView.isHidden = false
+            statusIconView.isHidden = false
+            if tone == .success {
+                configureStatusIcon(symbolName: "checkmark", pointSize: 11.5, weight: .bold, tint: EmberHUDPalette.ink)
+            } else {
+                configureStatusIcon(symbolName: "exclamationmark.triangle.fill", pointSize: 12, weight: .semibold, tint: EmberHUDPalette.need)
             }
+            statusLabel.isHidden = false
+            statusLabel.textColor = EmberHUDPalette.ink
+            statusLabel.stringValue = message
+
+        case .discarded(let duration):
+            statusLabel.isHidden = false
+            statusLabel.font = NSFont.systemFont(ofSize: 15.5, weight: .semibold)
+            statusLabel.textColor = EmberHUDPalette.ink
+            statusLabel.stringValue = AppStrings.Panel.discarded(Self.formatDuration(duration))
+
+            subStatusLabel.isHidden = false
+            subStatusLabel.stringValue = AppStrings.Panel.undoHint
+
+            actionButton.isHidden = false
+            actionButton.title = AppStrings.Panel.undo
+            actionButton.toolTip = AppStrings.Panel.undoHint
 
         case .error(let message, let action):
-            statusDot.isHidden = false
-            statusDot.layer?.backgroundColor = NSColor.systemOrange.cgColor
+            statusIconView.isHidden = false
+            configureStatusIcon(symbolName: "exclamationmark.triangle.fill", pointSize: 15, weight: .semibold, tint: EmberHUDPalette.need)
+
             statusLabel.isHidden = false
-            statusLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+            statusLabel.font = NSFont.systemFont(ofSize: 16, weight: .semibold)
+            statusLabel.textColor = EmberHUDPalette.ink
             statusLabel.stringValue = message
 
             let buttonTitle: String? = switch action {
@@ -574,57 +702,125 @@ final class WaveformView: NSView {
         needsLayout = true
     }
 
+    private func configureStatusIcon(symbolName: String, pointSize: CGFloat, weight: NSFont.Weight, tint: NSColor) {
+        if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
+            let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
+            statusIconView.image = image.withSymbolConfiguration(config)
+        }
+        statusIconView.contentTintColor = tint
+    }
+
     override func layout() {
         super.layout()
-        let pad: CGFloat = 16
         let w = bounds.width
         let h = bounds.height
-        let contentW = max(80, w - pad * 2)
+        let leftPad: CGFloat = 20
+        let rightPad: CGFloat = 18
 
-        let barsTop = h - 14
-        let barsBottom: CGFloat = 38
-        barsView.frame = NSRect(x: pad, y: barsBottom, width: contentW, height: max(20, barsTop - barsBottom))
+        switch displayState {
+        case .error:
+            var rightEdge = w - rightPad
+            if !actionButton.isHidden {
+                let btnW = buttonWidth(for: actionButton.title)
+                let btnH: CGFloat = 31
+                actionButton.frame = NSRect(x: w - 16 - btnW, y: round((h - btnH) / 2), width: btnW, height: btnH)
+                rightEdge = actionButton.frame.minX - 12
+            } else if !hintLabel.isHidden {
+                let hintW = ceil(measuredWidth(of: hintLabel))
+                hintLabel.frame = NSRect(x: w - rightPad - hintW, y: round((h - 15) / 2), width: hintW, height: 15)
+                rightEdge = hintLabel.frame.minX - 10
+            }
 
-        let footerY: CGFloat = 11
-        var rightEdge = w - pad
+            let iconSize: CGFloat = 17
+            statusIconView.frame = NSRect(x: leftPad, y: round((h - iconSize) / 2), width: iconSize, height: iconSize)
+            let textX = statusIconView.frame.maxX + 7
+            let textH: CGFloat = 21
+            statusLabel.frame = NSRect(x: textX, y: round((h - textH) / 2) + 0.5, width: max(40, rightEdge - textX), height: textH)
 
-        if !actionButton.isHidden {
-            let titleW = (actionButton.title as NSString).size(withAttributes: [.font: actionButton.font as Any]).width
-            let btnW = max(54, ceil(titleW) + 20)
-            actionButton.frame = NSRect(x: w - pad - btnW, y: footerY - 1, width: btnW, height: 22)
-            rightEdge = actionButton.frame.minX - 10
-        } else if !hintLabel.isHidden {
-            let hintW = ceil(measuredWidth(of: hintLabel))
-            hintLabel.frame = NSRect(x: w - pad - hintW, y: footerY + 2, width: hintW, height: 15)
-            rightEdge = hintLabel.frame.minX - 10
-        }
+        case .discarded:
+            let btnW = buttonWidth(for: actionButton.title)
+            let btnH: CGFloat = 31
+            actionButton.frame = NSRect(x: w - 16 - btnW, y: round((h - btnH) / 2), width: btnW, height: btnH)
+            let textW = max(60, actionButton.frame.minX - leftPad - 12)
+            let titleH: CGFloat = 20
+            let subH: CGFloat = 16
+            let gap: CGFloat = 3
+            let totalH = titleH + gap + subH
+            let bottomY = round((h - totalH) / 2)
+            subStatusLabel.frame = NSRect(x: leftPad, y: bottomY, width: textW, height: subH)
+            statusLabel.frame = NSRect(x: leftPad, y: bottomY + subH + gap, width: textW, height: titleH)
 
-        var leftX = pad
-        if !statusDot.isHidden {
-            statusDot.frame = NSRect(x: leftX, y: footerY + 6, width: 7, height: 7)
-            leftX += 14
-        }
+        case .idle, .startingMic, .recording, .processing, .notice:
+            // Top row: 31pt timer on left (+ optional part-done tick), 40pt hairline wave on right.
+            let topRowY: CGFloat = 33
+            let topRowH: CGFloat = 40
 
-        if !statusLabel.isHidden {
-            let durW: CGFloat = durationLabel.isHidden ? 0 : (ceil(measuredWidth(of: durationLabel)) + 8)
-            let maxStatusW = max(40, rightEdge - leftX - durW)
-            let naturalStatusW = ceil(measuredWidth(of: statusLabel))
-            let finalStatusW = durationLabel.isHidden ? maxStatusW : min(naturalStatusW, maxStatusW)
-            statusLabel.frame = NSRect(x: leftX, y: footerY + 2, width: finalStatusW, height: 16)
-            leftX += finalStatusW + 6
-        }
+            let timerW = max(64, ceil(measuredWidth(of: timerLabel, padding: 2)))
+            let timerH: CGFloat = 36
+            timerLabel.frame = NSRect(
+                x: leftPad,
+                y: topRowY + round((topRowH - timerH) / 2) - 1,
+                width: timerW,
+                height: timerH
+            )
 
-        if !durationLabel.isHidden {
-            let durW = ceil(measuredWidth(of: durationLabel))
-            let maxDurW = max(0, rightEdge - leftX)
-            durationLabel.frame = NSRect(x: leftX, y: footerY + 2.5, width: min(durW, maxDurW), height: 15)
+            var waveLeft = timerLabel.frame.maxX + 12
+            if !partTickIcon.isHidden {
+                let tickX = timerLabel.frame.maxX + 5
+                let tickSize: CGFloat = 12
+                partTickIcon.frame = NSRect(
+                    x: tickX,
+                    y: topRowY + round((topRowH - tickSize) / 2),
+                    width: tickSize,
+                    height: tickSize
+                )
+                waveLeft = partTickIcon.frame.maxX + 10
+                if !partTickCountLabel.isHidden {
+                    let countW = ceil(measuredWidth(of: partTickCountLabel, padding: 2))
+                    partTickCountLabel.frame = NSRect(
+                        x: partTickIcon.frame.maxX + 1,
+                        y: topRowY + round((topRowH - 14) / 2),
+                        width: countW,
+                        height: 14
+                    )
+                    waveLeft = partTickCountLabel.frame.maxX + 10
+                }
+            }
+
+            let waveW = max(40, w - rightPad - waveLeft)
+            barsView.frame = NSRect(x: waveLeft, y: topRowY, width: waveW, height: topRowH)
+
+            // Bottom row: status icon + label on left, "esc" hint on right.
+            let bottomY: CGFloat = 12
+            var rightEdge = w - rightPad
+            if !hintLabel.isHidden {
+                let hintW = ceil(measuredWidth(of: hintLabel))
+                hintLabel.frame = NSRect(x: w - rightPad - hintW, y: bottomY, width: hintW, height: 15)
+                rightEdge = hintLabel.frame.minX - 10
+            }
+
+            var leftX = leftPad
+            if !statusIconView.isHidden {
+                let iconSize: CGFloat = 13
+                statusIconView.frame = NSRect(x: leftX, y: bottomY + 1.5, width: iconSize, height: iconSize)
+                leftX += iconSize + 5
+            }
+            if !statusLabel.isHidden {
+                statusLabel.frame = NSRect(x: leftX, y: bottomY, width: max(40, rightEdge - leftX), height: 16)
+            }
         }
     }
 
-    private func measuredWidth(of label: NSTextField) -> CGFloat {
+    private func buttonWidth(for title: String) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let titleW = (title as NSString).size(withAttributes: [.font: font]).width
+        return max(60, ceil(titleW) + 28)
+    }
+
+    private func measuredWidth(of label: NSTextField, padding: CGFloat = 4) -> CGFloat {
         let font = label.font ?? NSFont.systemFont(ofSize: 12)
         let textWidth = (label.stringValue as NSString).size(withAttributes: [.font: font]).width
-        return textWidth + 6
+        return textWidth + padding
     }
 
     @objc private func actionTapped() {
@@ -638,6 +834,7 @@ final class WaveformView: NSView {
         case .recording: return "recording"
         case .processing: return "processing"
         case .notice: return "notice"
+        case .discarded: return "discarded"
         case .error: return "error"
         }
     }

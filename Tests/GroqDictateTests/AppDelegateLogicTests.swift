@@ -8,6 +8,7 @@ final class AppDelegateLogicTests: XCTestCase {
         XCTAssertEqual(AppDelegate.toggleAction(for: .processing), .ignore)
         XCTAssertEqual(AppDelegate.toggleAction(for: .pendingPaste), .ignore)
         XCTAssertEqual(AppDelegate.toggleAction(for: .notice), .ignore)
+        XCTAssertEqual(AppDelegate.toggleAction(for: .discarded(127)), .undoDiscard)
         XCTAssertEqual(AppDelegate.toggleAction(for: .error(.retryable)), .handleError(.retryable))
     }
 
@@ -41,6 +42,7 @@ final class AppDelegateLogicTests: XCTestCase {
         XCTAssertEqual(AppDelegate.escapeAction(for: .processing), .cancelActiveWork)
         XCTAssertEqual(AppDelegate.escapeAction(for: .pendingPaste), .cancelActiveWork)
         XCTAssertEqual(AppDelegate.escapeAction(for: .notice), .dismissNotice)
+        XCTAssertEqual(AppDelegate.escapeAction(for: .discarded(127)), .confirmDiscard)
         XCTAssertEqual(AppDelegate.escapeAction(for: .error(.other)), .dismissError)
     }
 

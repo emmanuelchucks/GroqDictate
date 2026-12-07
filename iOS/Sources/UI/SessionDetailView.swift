@@ -4,6 +4,7 @@ struct SessionDetailView: View {
     let sessionID: UUID
     @ObservedObject var model: GroqDictateAppModel
     @State private var audioURLs: [String: URL] = [:]
+    @State private var audioSizes: [String: Int64] = [:]
     @State private var copiedTranscript = false
     @State private var copiedOriginal = false
     @State private var confirmingDelete = false
@@ -15,40 +16,60 @@ struct SessionDetailView: View {
         Group {
             if let session {
                 List {
-                    Section("Transcript") {
+                    Section {
                         if session.transcript.isEmpty {
                             Text(emptyTranscriptText(for: session))
                                 .foregroundStyle(.secondary)
+                                .padding(.vertical, 4)
                         } else {
                             Text(model.text(of: session))
+                                .font(.system(size: 18))
+                                .lineSpacing(4)
                                 .textSelection(.enabled)
-                            Button(
-                                copiedTranscript ? "Copied" : "Copy transcript",
-                                systemImage: copiedTranscript ? "checkmark" : "doc.on.doc"
-                            ) {
-                                model.copyTranscript(session)
-                                copiedTranscript = true
-                                Task {
-                                    try? await Task.sleep(for: .seconds(1.5))
-                                    copiedTranscript = false
-                                }
-                            }
+                                .padding(.vertical, 4)
                         }
-                        if session.originalTranscript != nil {
-                            Button(
-                                copiedOriginal ? "Copied" : "Copy original",
-                                systemImage: copiedOriginal ? "checkmark" : "text.badge.plus"
-                            ) {
-                                model.copyOriginalTranscript(session)
-                                copiedOriginal = true
-                                Task {
-                                    try? await Task.sleep(for: .seconds(1.5))
-                                    copiedOriginal = false
+                    } footer: {
+                        Text("\(SessionDateFormatting.relativeTimestamp(for: session.createdAt)) · \(session.duration.formattedDuration)")
+                            .monospacedDigit()
+                    }
+
+                    if !session.transcript.isEmpty || session.originalTranscript != nil {
+                        Section {
+                            if !session.transcript.isEmpty {
+                                Button {
+                                    model.copyTranscript(session)
+                                    copiedTranscript = true
+                                    Task {
+                                        try? await Task.sleep(for: .seconds(1.5))
+                                        copiedTranscript = false
+                                    }
+                                } label: {
+                                    Label(
+                                        copiedTranscript ? "Copied" : "Copy transcript",
+                                        systemImage: copiedTranscript ? "checkmark" : "doc.on.doc"
+                                    )
+                                    .fontWeight(.semibold)
                                 }
                             }
-                            Text("Groq's text, with phantom phrases left in.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                            if session.originalTranscript != nil {
+                                Button {
+                                    model.copyOriginalTranscript(session)
+                                    copiedOriginal = true
+                                    Task {
+                                        try? await Task.sleep(for: .seconds(1.5))
+                                        copiedOriginal = false
+                                    }
+                                } label: {
+                                    Label(
+                                        copiedOriginal ? "Copied" : "Copy original",
+                                        systemImage: copiedOriginal ? "checkmark" : "text.badge.plus"
+                                    )
+                                }
+                            }
+                        } footer: {
+                            if session.originalTranscript != nil {
+                                Text("Original is Groq's text, with phantom phrases left in.")
+                            }
                         }
                     }
 
@@ -57,19 +78,30 @@ struct SessionDetailView: View {
                         ForEach(Array(takes.enumerated()), id: \.element.fileName) { number, take in
                             let title = takes.count == 1 ? "Original audio" : "Audio \(number + 1)"
                             HStack {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        if take.state.needsAttention {
+                                            Image(systemName: "exclamationmark.triangle.fill")
+                                                .foregroundStyle(EmberTheme.need)
+                                                .imageScale(.small)
+                                        }
                                         Text(title)
                                         if let status = take.state.visibleDisplayName {
                                             Text(status)
                                                 .font(.caption)
-                                                .foregroundStyle(take.state.needsAttention ? .orange : .secondary)
+                                                .foregroundStyle(.secondary)
                                         }
+                                    }
+                                    if let meta = audioMetadata(for: take) {
+                                        Text(meta)
+                                            .font(.footnote)
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
                                     }
                                     if take.state != .unavailable, let error = take.lastError {
                                         Text(error)
                                             .font(.caption)
-                                            .foregroundStyle(.orange)
+                                            .foregroundStyle(.secondary)
                                     }
                                 }
                                 Spacer()
@@ -77,6 +109,7 @@ struct SessionDetailView: View {
                                     let name = SharedAudio.name(recordedAt: session.createdAt, take: number + 1, of: takes.count)
                                     ShareLink(item: SharedAudio(source: url, name: name), preview: SharePreview(name)) {
                                         Image(systemName: "square.and.arrow.up")
+                                            .foregroundStyle(.secondary)
                                     }
                                     .accessibilityLabel("Share \(title)")
                                 }
@@ -85,12 +118,14 @@ struct SessionDetailView: View {
                     }
 
                     if model.canRetry(session) {
-                        Button(IOSAppStrings.Transcription.retry, systemImage: "arrow.clockwise") {
-                            model.retry(session.id)
+                        Section {
+                            Button(IOSAppStrings.Transcription.retry, systemImage: "arrow.clockwise") {
+                                model.retry(session.id)
+                            }
                         }
                     }
                 }
-                .navigationTitle(session.createdAt.formatted(date: .abbreviated, time: .shortened))
+                .listStyle(.insetGrouped)
                 .toolbar {
                     if model.canDelete(session) {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -104,17 +139,33 @@ struct SessionDetailView: View {
                 }
                 .task(id: session.updatedAt) {
                     var values: [String: URL] = [:]
+                    var sizes: [String: Int64] = [:]
                     for fileName in Set(session.segments.map(\.fileName)) {
                         guard await model.hasAudio(sessionID: session.id, fileName: fileName) else { continue }
-                        values[fileName] = model.audioURL(sessionID: session.id, fileName: fileName)
+                        let url = model.audioURL(sessionID: session.id, fileName: fileName)
+                        values[fileName] = url
+                        if let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                            sizes[fileName] = Int64(bytes)
+                        }
                     }
                     audioURLs = values
+                    audioSizes = sizes
                 }
             } else {
                 ContentUnavailableView("Recording unavailable", systemImage: "waveform.slash")
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .tint(.primary)
+    }
+
+    private func audioMetadata(for take: Take) -> String? {
+        let duration = take.duration.formattedDuration
+        if let bytes = audioSizes[take.fileName], bytes > 0 {
+            let formattedSize = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+            return "\(duration) · \(formattedSize)"
+        }
+        return take.duration > 0 ? duration : nil
     }
 
     private func emptyTranscriptText(for session: RecordingSession) -> String {
@@ -140,6 +191,12 @@ private struct Take {
         var names: [String] = []
         for part in parts where !names.contains(part.fileName) { names.append(part.fileName) }
         return names.map { name in Take(fileName: name, parts: parts.filter { $0.fileName == name }) }
+    }
+
+    var duration: TimeInterval {
+        parts.reduce(0) { total, part in
+            total + (part.endedAt ?? Date()).timeIntervalSince(part.startedAt)
+        }
     }
 
     /// The state that most needs the user's attention. A take is "Not
