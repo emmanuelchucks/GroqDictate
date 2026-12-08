@@ -42,9 +42,13 @@ Wireless Bluetooth microphones can take a moment to wake on macOS. If the panel 
 - Optional spelling fixes correct names Whisper keeps mishearing.
 - An accepted call can create a recording gap because iOS gives the call control of the microphone; audio captured before it remains safe.
 
+### iPhone keyboard
+
+For quick entries without leaving the app you're typing in, add the GroqDictate keyboard (Settings › General › Keyboard › Keyboards › Add New Keyboard) and turn on **Allow Full Access**, which it needs for the microphone and for Groq. Switch to it with the globe key, tap the button to record and again to stop; the text goes in at the cursor and onto the clipboard. It uses the API key and spelling fixes saved in the app. A take that wasn't inserted (no connection, or the keyboard closed mid-take) waits for Retry until the next take replaces it, so long recordings belong in the app.
+
 ## For Developers
 
-The macOS (`Sources/`) and iOS (`iOS/Sources/`) apps are separate targets in the same generated Xcode project, both linking the shared local Swift package `Packages/GroqDictateCore` (Groq Whisper client, transcript cleanup, Silero VAD speech check, audio clip/rewrap, spelling fixes, Keychain store, model options, and duration formatting). Platform-specific capture, UI, and storage stay isolated per target.
+The macOS (`Sources/`) and iOS (`iOS/Sources/`, with its keyboard extension in `iOS/Keyboard/`) apps are separate targets in the same generated Xcode project, both linking the shared local Swift package `Packages/GroqDictateCore` (Groq Whisper client, transcript cleanup, Silero VAD speech check, audio clip/rewrap, spelling fixes, Keychain store, model options, and duration formatting). Platform-specific capture, UI, and storage stay isolated per target.
 
 ### Requirements
 

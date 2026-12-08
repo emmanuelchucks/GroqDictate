@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+// iOS gives keyboard extensions no microphone of their own; WebKit's
+// getUserMedia runs in its own process and is allowed with Full Access.
+let stream, context, processor;
+
+async function start() {
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+  });
+  context = new AudioContext();
+  await context.resume();
+  const source = context.createMediaStreamSource(stream);
+  // AudioWorklet needs a module URL; ScriptProcessor is enough for a mono tap.
+  processor = context.createScriptProcessor(4096, 1, 1);
+  processor.onaudioprocess = (event) => {
+    const input = event.inputBuffer.getChannelData(0);
+    const pcm = new Int16Array(input.length);
+    for (let i = 0; i < input.length; i++) {
+      const s = Math.max(-1, Math.min(1, input[i]));
+      pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    let binary = "";
+    const bytes = new Uint8Array(pcm.buffer);
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    window.webkit.messageHandlers.mic.postMessage(btoa(binary));
+  };
+  source.connect(processor);
+  processor.connect(context.destination);
+  return context.sampleRate;
+}
+
+async function stop() {
+  if (processor) { processor.onaudioprocess = null; processor.disconnect(); }
+  if (stream) { stream.getTracks().forEach((track) => track.stop()); }
+  if (context) { await context.close(); }
+  stream = context = processor = undefined;
+}
+</script>

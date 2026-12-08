@@ -36,6 +36,8 @@ Good enough means: fast, boring, zero-friction daily dictation where words don't
 | macOS audio capture & device selection | `AudioToolbox` `AudioQueue` (`AudioRecorder.swift`, lossless 16 kHz PCM WAV/FLAC, 5-minute rolling parts + Bluetooth wake-up cue) | `AVAudioEngine` (crashes `-10868` with mismatched BlackHole/HFP/A2DP sample rates) or lossy AAC capture |
 | macOS global hotkeys, focus & auto-paste | `CGEventTap` (`HotkeyMonitor`) + `FocusTracker` + `NSPasteboard` + `CGEvent` Cmd+V | Requiring AX editable-field inspection (`PasteTargetInspector` deleted) |
 | macOS / iOS diagnostics | Mac: `AppLog.swift` (`diagnostics.jsonl`); iOS: `TimingDiagnostics.swift` (`timing.jsonl`) | Forcing two different telemetry schemas into one fake abstraction |
+| iPhone keyboard microphone | `WebMicrophone` (`WKWebView` `getUserMedia`, Full Access) resampled by `AVAudioConverter` to 16 kHz FLAC | `AVAudioSession`/`AVAudioEngine` in the extension (iOS gives keyboards no microphone of their own) |
+| Settings the keyboard reads (API key, spelling fixes) | `SharedKeychain`: the app's own keychain group, written by the app only | App Groups (a free Apple team has none) or a second settings store the keyboard writes |
 | iOS crash-safe multi-part capture & recovery | `AudioCaptureService` (raw ADTS AAC) + `SessionStore` actor | `AVAudioRecorder` M4A (loses sample table on kill) |
 | Xcode project definition & signed Mac install | `project.yml` (XcodeGen) + `Makefile` (`make install` verifies `DEVELOPMENT_TEAM`) | Ad-hoc `xcodebuild` / `codesign` commands |
 
@@ -51,4 +53,5 @@ Good enough means: fast, boring, zero-friction daily dictation where words don't
 - **2026-11:** Silero VAD Core ML CPU-only + dropped-stretch resend + post-transcription `SpellingFixes` (`docs/transcript-cleanup.md`).
 - **2026-12-03:** Align macOS HUD, Settings, and menu bar with iOS GroqDictate and CallAssist minimalism; `make install` enforces `TeamIdentifier=G729H95F8U`.
 - **2026-12-03:** Empirical real-audio test (3 Mac captures, 84–137 s) confirmed `whisper-large-v3` fixes multiple `turbo` errors (`shared core`, `control my Mac`, `diagnostic.jsonl`, `vanishes under`) while pause-splitting hurt punctuation and silence padding added nothing.
+- **2026-12-08:** iPhone faster entry is a keyboard extension (no app switch, text inserted at the cursor), chosen by Emmanuel over the Control Centre button, which still opens the app (7 Dec spike, `OPEN.md` in the project home).
 - **2026-12-03:** Consolidate shared code into `Packages/GroqDictateCore`, drop `GroqModelValidator` ("Checking Groq…") with Mac invalid-key audio retention + auto-retry on Save, and keep Mac's proven lossless `AudioQueue` capture instead of `AVAudioEngine`.

@@ -64,6 +64,8 @@ struct ContentView: View {
         .tint(.primary)
     }
 
+    /// Every row is laid out in every state, so the dock keeps one height and
+    /// pressing Record changes what the rows show, never where anything sits.
     private var recorderDock: some View {
         let currentStatus = status
         return VStack(spacing: 0) {
@@ -85,25 +87,16 @@ struct ContentView: View {
             }
             .font(.title3.weight(.semibold))
 
-            if let detail = currentStatus.detail {
-                if currentStatus.detailIsDuration {
-                    let large = currentStatus.largeDuration
-                    Text(detail)
-                        .font(.system(size: large ? 56 : 24, weight: large ? .light : .regular))
-                        .monospacedDigit()
-                        .foregroundStyle(currentStatus.isRecording ? .primary : .secondary)
-                        .padding(.top, large ? 0 : 4)
-                } else {
-                    Text(detail)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .padding(.top, 4)
-                        .padding(.horizontal, 20)
-                }
+            ZStack {
+                Text(verbatim: "0:00").font(Self.largeTimer).hidden()
+                detail(currentStatus)
             }
 
-            actionRow(currentStatus.action)
+            ZStack {
+                actionButton(.resume).hidden()
+                if let action = currentStatus.action { actionButton(action) }
+            }
+            .padding(.top, 4)
 
             recordButton(currentStatus.button)
                 .padding(.top, 6)
@@ -112,7 +105,31 @@ struct ContentView: View {
         .frame(maxWidth: .infinity)
         .background(Color(.systemBackground))
         .overlay(alignment: .top) { Divider() }
-        .animation(.snappy(duration: 0.25), value: currentStatus.shape)
+    }
+
+    private static let largeTimer = Font.system(size: 56, weight: .light)
+
+    @ViewBuilder private func detail(_ status: RecorderStatus) -> some View {
+        switch status.detail {
+        case .timer(let text, let large):
+            Text(text)
+                .font(large ? Self.largeTimer : .system(size: 24))
+                .monospacedDigit()
+                .foregroundStyle(status.isRecording ? .primary : .secondary)
+        case .zero:
+            Text(verbatim: TimeInterval(0).formattedDuration)
+                .font(Self.largeTimer)
+                .monospacedDigit()
+                .foregroundStyle(.tertiary)
+        case .reason(let text):
+            Text(text)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 20)
+        case nil:
+            EmptyView()
+        }
     }
 
     private func recordButton(_ look: RecorderStatus.Button) -> some View {
@@ -158,7 +175,7 @@ struct ContentView: View {
         .accessibilityLabel(model.lifecycle.presentsActiveControls ? "Stop recording" : "Start recording")
     }
 
-    @ViewBuilder private func actionRow(_ action: RecorderStatus.Action?) -> some View {
+    @ViewBuilder private func actionButton(_ action: RecorderStatus.Action) -> some View {
         switch action {
         case .resume:
             Button {
@@ -172,7 +189,6 @@ struct ContentView: View {
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
             .tint(EmberTheme.needFill)
-            .padding(.top, 10)
         case .retry(let sessionID):
             Button {
                 model.retry(sessionID)
@@ -183,9 +199,6 @@ struct ContentView: View {
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
             .tint(.primary)
-            .padding(.top, 10)
-        case nil:
-            EmptyView()
         }
     }
 
@@ -200,9 +213,7 @@ struct ContentView: View {
         case .recording:
             return RecorderStatus(
                 title: IOSAppStrings.Recording.recording,
-                detail: timer,
-                detailIsDuration: true,
-                largeDuration: true,
+                detail: .timer(timer, large: true),
                 isRecording: true,
                 button: .stop
             )
@@ -210,9 +221,7 @@ struct ContentView: View {
             return RecorderStatus(
                 title: IOSAppStrings.Recording.paused,
                 indicator: .paused,
-                detail: timer,
-                detailIsDuration: true,
-                largeDuration: true,
+                detail: .timer(timer, large: true),
                 button: .stopPaused,
                 action: .resume
             )
@@ -220,15 +229,13 @@ struct ContentView: View {
             return RecorderStatus(
                 title: IOSAppStrings.Recording.resuming,
                 indicator: .spinner,
-                detail: timer,
-                detailIsDuration: true,
-                largeDuration: true
+                detail: .timer(timer, large: true)
             )
         case .starting, .stopping, .idle:
             break
         }
         guard let session = model.stoppedSession else {
-            return RecorderStatus(title: IOSAppStrings.Recording.ready, isIdle: true)
+            return .ready
         }
         let duration = session.duration.formattedDuration
         switch session.state {
@@ -236,31 +243,27 @@ struct ContentView: View {
             return RecorderStatus(
                 title: IOSAppStrings.Recording.transcribing,
                 indicator: .spinner,
-                detail: duration,
-                detailIsDuration: true
+                detail: .timer(duration, large: false)
             )
         case .complete where session.transcript.isEmpty:
             return RecorderStatus(
                 title: IOSAppStrings.Errors.noSpeechDetected,
-                detail: duration,
-                detailIsDuration: true
+                detail: .timer(duration, large: false)
             )
         case .complete where model.copiedSessionID == session.id:
             return RecorderStatus(
                 title: IOSAppStrings.Recording.copied,
                 indicator: .checkmark,
-                detail: duration,
-                detailIsDuration: true
+                detail: .timer(duration, large: false)
             )
         case .complete:
-            return RecorderStatus(title: IOSAppStrings.Recording.ready, isIdle: true)
+            return .ready
         case .failed:
             let reason = session.segments.first { $0.state == .failed }?.lastError
             return RecorderStatus(
                 title: IOSAppStrings.Recording.notTranscribed,
                 indicator: .warning,
-                detail: reason ?? duration,
-                detailIsDuration: reason == nil,
+                detail: reason.map { .reason($0) } ?? .timer(duration, large: false),
                 action: model.canRetry(session) ? .retry(session.id) : nil
             )
         }
@@ -282,18 +285,22 @@ private struct RecorderStatus {
         case retry(UUID)
     }
 
+    enum Detail {
+        case timer(String, large: Bool)
+        /// The timer at rest, before a recording starts.
+        case zero
+        case reason(String)
+    }
+
     var title: String
     var indicator: Indicator = .none
-    var detail: String?
-    var detailIsDuration = false
-    var largeDuration = false
+    var detail: Detail?
     var isRecording = false
     var isIdle = false
     var button: Button = .start
     var action: Action?
 
-    /// What decides the dock's height, so only those changes animate.
-    var shape: [Bool] { [detail != nil, detailIsDuration, largeDuration, action != nil] }
+    static let ready = RecorderStatus(title: IOSAppStrings.Recording.ready, detail: .zero, isIdle: true)
 
     var titleStyle: AnyShapeStyle {
         if isRecording { return AnyShapeStyle(EmberTheme.live) }
@@ -303,30 +310,32 @@ private struct RecorderStatus {
 
     #if DEBUG
     /// A fixed state for screenshots where there is no microphone:
-    /// launch with `-qa-recorder recording|paused|transcribing|copied|failed`.
+    /// launch with `-qa-recorder ready|recording|paused|transcribing|copied|failed`.
     static func forced(_ name: String?) -> RecorderStatus? {
         switch name {
+        case "ready":
+            return .ready
         case "recording":
             return RecorderStatus(
-                title: IOSAppStrings.Recording.recording, detail: "1:07", detailIsDuration: true,
-                largeDuration: true, isRecording: true, button: .stop
+                title: IOSAppStrings.Recording.recording, detail: .timer("1:07", large: true),
+                isRecording: true, button: .stop
             )
         case "paused":
             return RecorderStatus(
-                title: IOSAppStrings.Recording.paused, indicator: .paused, detail: "1:07", detailIsDuration: true,
-                largeDuration: true, button: .stopPaused, action: .resume
+                title: IOSAppStrings.Recording.paused, indicator: .paused, detail: .timer("1:07", large: true),
+                button: .stopPaused, action: .resume
             )
         case "transcribing":
             return RecorderStatus(
-                title: IOSAppStrings.Recording.transcribing, indicator: .spinner, detail: "1:07", detailIsDuration: true
+                title: IOSAppStrings.Recording.transcribing, indicator: .spinner, detail: .timer("1:07", large: false)
             )
         case "copied":
             return RecorderStatus(
-                title: IOSAppStrings.Recording.copied, indicator: .checkmark, detail: "1:07", detailIsDuration: true
+                title: IOSAppStrings.Recording.copied, indicator: .checkmark, detail: .timer("1:07", large: false)
             )
         case "failed":
             return RecorderStatus(
-                title: IOSAppStrings.Recording.notTranscribed, indicator: .warning, detail: "Check connection",
+                title: IOSAppStrings.Recording.notTranscribed, indicator: .warning, detail: .reason("Check connection"),
                 action: .retry(UUID())
             )
         default:

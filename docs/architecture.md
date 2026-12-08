@@ -33,6 +33,14 @@ iOS keeps bounded, local timing diagnostics in `Library/Application Support/Groq
 
 Recorder UI is derived from an explicit `idle`, `starting`, `recording`, `stopping`, `interrupted` or `resuming` lifecycle, and after stop from the stopped session (transcribing, copied, no speech, or not transcribed with Retry). The card's status, detail and action rows are always laid out so it doesn't move between states. Resume is available only for `interrupted`; a normal stop enters `stopping` synchronously before recorder finalization so asynchronous persistence cannot momentarily present interruption UI.
 
+### iPhone keyboard
+
+`GroqDictateKeyboard` is a keyboard extension for short dictations inside other apps: one take at a time, inserted at the cursor with `textDocumentProxy` and also put on the clipboard. iOS gives keyboard extensions no microphone of their own (`AVAudioSession` refuses), but WebKit's `getUserMedia` runs in its own process and is allowed once the keyboard has Full Access, so `WebMicrophone` keeps a 1-point `WKWebView` in the keyboard's view (WebKit pauses pages outside a window), takes 16-bit PCM chunks from a `ScriptProcessor` at the page's sample rate, and resamples them with `AVAudioConverter` into a 16 kHz mono FLAC file. The take goes through the same `GroqClient`, `TranscriptCleanup`, `SpeechCheck` and `SpellingFixes` as a part in the app, in one request.
+
+A free Apple team has no App Groups, so the keyboard can't see the app's files or `UserDefaults`. It reads the app's keychain group instead (`keychain-access-groups` lists `<team>.com.groqdictate.ios`, which is where the app's items already live, so nothing moved): the API key, and a copy of the spelling fixes that the app writes on launch and on save. Only the app writes these items.
+
+The keyboard lives only while it's on screen. Closing it mid-take ends the take; a take that wasn't inserted stays in the keyboard's own container and shows "Not transcribed" with Retry the next time it opens, until Retry inserts it or a new take replaces it. Long recordings belong in the app, whose parts survive anything.
+
 Visual identity is shared with macOS: the waveform icon, near-black base, orange accent, compact status language, and calm actionable errors. Controls remain platform-native rather than reproducing the macOS floating panel literally.
 
 ## Runtime surfaces

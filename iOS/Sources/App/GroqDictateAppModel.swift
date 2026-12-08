@@ -24,7 +24,7 @@ final class GroqDictateAppModel: ObservableObject {
     private let store: SessionStore
     private let capture = AudioCaptureService()
     private let client = GroqClient(policy: .iOS)
-    private let keychain = KeychainStore(service: "com.groqdictate.ios", accessibility: .afterFirstUnlockThisDeviceOnly)
+    private let keychain = SharedKeychain.store
     private let callObserver = CXCallObserver()
     private lazy var processing = SerialRunner<UUID> { [unowned self] sessionID in
         await performProcessing(sessionID: sessionID)
@@ -43,7 +43,6 @@ final class GroqDictateAppModel: ObservableObject {
         let override = UserDefaults.standard.double(forKey: "part-seconds")
         return .seconds(override > 0 ? max(10, override) : 5 * 60)
     }()
-    private static let apiKeyAccount = "groq-api-key"
     private static let spellingFixesDefaultsKey = "spelling-fixes"
     private static let pendingClipboardCopyDefaultsKey = "pending-clipboard-copy"
 
@@ -53,10 +52,11 @@ final class GroqDictateAppModel: ObservableObject {
         } catch {
             fatalError("Could not create recording store: \(error)")
         }
-        apiKey = keychain.load(account: Self.apiKeyAccount) ?? ""
+        apiKey = keychain.load(account: SharedKeychain.apiKeyAccount) ?? ""
         let fixesText = UserDefaults.standard.string(forKey: Self.spellingFixesDefaultsKey) ?? ""
         spellingFixesText = fixesText
         spellingFixes = SpellingFixes(fixesText)
+        SharedKeychain.shareSpellingFixes(fixesText)
         audioRetention = AudioRetentionPolicy.resolved(
             UserDefaults.standard.string(forKey: AudioRetentionPolicy.userDefaultsKey)
         )
@@ -100,10 +100,11 @@ final class GroqDictateAppModel: ObservableObject {
         do {
             let normalizedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if normalizedKey != self.apiKey {
-                try keychain.save(normalizedKey, account: Self.apiKeyAccount)
+                try keychain.save(normalizedKey, account: SharedKeychain.apiKeyAccount)
             }
             let fixesText = spellingFixes.trimmingCharacters(in: .whitespacesAndNewlines)
             UserDefaults.standard.set(fixesText, forKey: Self.spellingFixesDefaultsKey)
+            SharedKeychain.shareSpellingFixes(fixesText)
             self.apiKey = normalizedKey
             spellingFixesText = fixesText
             self.spellingFixes = SpellingFixes(fixesText)
@@ -561,7 +562,7 @@ final class GroqDictateAppModel: ObservableObject {
                         }
                     )
                 } catch let error as GroqError {
-                    failure = Self.errorMessage(for: error)
+                    failure = IOSAppStrings.message(for: error)
                     if case .rateLimited = error { rateLimited = true }
                     if case .unreadableAudio = error { unreadable = true }
                 } catch {
@@ -818,29 +819,6 @@ final class GroqDictateAppModel: ObservableObject {
                 UploadMetricsDelegate(requestID: requestID, sessionID: sessionID, attempt: attempt)
             }
         )
-    }
-
-    nonisolated static func errorMessage(for error: GroqError) -> String {
-        switch error {
-        case .invalidKey:
-            return IOSAppStrings.Errors.invalidKey
-        case .fileTooLarge:
-            return IOSAppStrings.Errors.recordingTooLarge
-        case .rateLimited, .capacityExceeded:
-            return IOSAppStrings.Errors.serviceAtCapacity
-        case .serverUnavailable, .failedDependency:
-            return IOSAppStrings.Errors.groqUnavailable
-        case .unreadableAudio:
-            return IOSAppStrings.Errors.unreadableAudio
-        case .timedOut, .networkUnavailable:
-            return IOSAppStrings.Errors.networkUnavailable
-        case .badRequest(let message), .forbidden(let message), .unprocessable(let message), .other(let message):
-            return message.isEmpty ? IOSAppStrings.Errors.requestRejected : message
-        case .accountRestricted, .notFound, .decodingFailed:
-            return IOSAppStrings.Errors.requestRejected
-        case .emptyTranscription:
-            return IOSAppStrings.Errors.noSpeechDetected
-        }
     }
 
     private static func diagnosticCode(_ error: Error) -> Int {
