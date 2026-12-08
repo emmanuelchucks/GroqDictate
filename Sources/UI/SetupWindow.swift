@@ -196,8 +196,48 @@ final class SetupFormModel: ObservableObject {
     }
 }
 
-/// The Settings form: the system's grouped form, so rows, pop-ups and fields
-/// are macOS's own. The only drawn parts are the level bar and the amber dot.
+/// A Settings section: rows on a plain filled card. Not the system's grouped
+/// Form, whose section outline is a half-point line that at standard
+/// resolution (the Mac mini's 1080p monitor, dark mode) draws on only the
+/// bottom and right edges. A fill has no such failure at any display scale.
+/// Same card as Call Assist's Settings, so the two windows stay siblings.
+private struct SettingsGroup<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(spacing: 0) { content }
+            .padding(.horizontal, 10)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+}
+
+private struct SettingsRow<Label: View, Value: View>: View {
+    @ViewBuilder var label: Label
+    @ViewBuilder var value: Value
+
+    init(@ViewBuilder label: () -> Label, @ViewBuilder value: () -> Value) {
+        self.label = label()
+        self.value = value()
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            label
+            Spacer(minLength: 0)
+            value
+        }
+        .frame(minHeight: 36)
+    }
+}
+
+extension SettingsRow where Label == Text {
+    init(_ title: String, @ViewBuilder value: () -> Value) {
+        self.init(label: { Text(title) }, value: value)
+    }
+}
+
+/// The Settings form: stock controls in rows, one level of grouping. The only
+/// drawn parts are the cards, the level bar and the amber dot.
 private struct SetupForm: View {
     @ObservedObject var model: SetupFormModel
     let buildSummary: String
@@ -217,26 +257,44 @@ private struct SetupForm: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Form {
-                Section {
-                    SecureField(text: $model.apiKey, prompt: Text(AppStrings.Setup.keyPrompt)) {
-                        Text(AppStrings.Setup.apiKeyLabel)
-                        Text(AppStrings.Setup.keyHint)
+            VStack(spacing: 10) {
+                SettingsGroup {
+                    SettingsRow {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(AppStrings.Setup.apiKeyLabel)
+                            Text(AppStrings.Setup.keyHint)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .fixedSize()
+                        .padding(.vertical, 7)
+                    } value: {
+                        SecureField("", text: $model.apiKey, prompt: Text(AppStrings.Setup.keyPrompt))
+                            .textFieldStyle(.plain)
+                            .multilineTextAlignment(.trailing)
+                            .accessibilityLabel(AppStrings.Setup.apiKeyLabel)
                     }
-                    Picker(AppStrings.Setup.modelLabel, selection: $model.modelID) {
-                        ForEach(model.modelOptions) { Text($0.title).tag($0.id) }
+                    Divider()
+                    SettingsRow(AppStrings.Setup.modelLabel) {
+                        menu(AppStrings.Setup.modelLabel, selection: $model.modelID) {
+                            ForEach(model.modelOptions) { Text($0.title).tag($0.id) }
+                        }
                     }
                 }
 
-                Section {
-                    Picker(AppStrings.Setup.micLabel, selection: $model.microphoneID) {
-                        ForEach(model.microphoneOptions) { Text($0.title).tag($0.id) }
+                SettingsGroup {
+                    SettingsRow(AppStrings.Setup.micLabel) {
+                        menu(AppStrings.Setup.micLabel, selection: $model.microphoneID) {
+                            ForEach(model.microphoneOptions) { Text($0.title).tag($0.id) }
+                        }
                     }
-                    LabeledContent(AppStrings.Setup.levelLabel) {
+                    Divider()
+                    SettingsRow(AppStrings.Setup.levelLabel) {
                         LevelBar(level: model.level)
                             .frame(width: Self.trackWidth + 8 + Self.valueWidth, height: 4)
                     }
-                    LabeledContent(AppStrings.Setup.inputGainLabel) {
+                    Divider()
+                    SettingsRow(AppStrings.Setup.inputGainLabel) {
                         HStack(spacing: 8) {
                             Slider(value: $model.inputGain, in: 1...5)
                                 .labelsHidden()
@@ -247,47 +305,51 @@ private struct SetupForm: View {
                                 .frame(width: Self.valueWidth, alignment: .trailing)
                         }
                     }
-                    Picker(AppStrings.Setup.keepAudioLabel, selection: $model.retention) {
-                        ForEach(AudioRetentionPolicy.allCases, id: \.self) { Text($0.title).tag($0) }
+                    Divider()
+                    SettingsRow(AppStrings.Setup.keepAudioLabel) {
+                        menu(AppStrings.Setup.keepAudioLabel, selection: $model.retention) {
+                            ForEach(AudioRetentionPolicy.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
                     }
                 }
 
-                Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(AppStrings.Setup.spellingFixesLabel)
-                            Spacer()
-                            Text(AppStrings.Setup.spellingFixesSublabel)
-                                .foregroundStyle(.secondary)
-                        }
-                        TextEditor(text: $model.spellingFixes)
-                            .font(.body)
-                            .scrollContentBackground(.hidden)
-                            .autocorrectionDisabled()
-                            .frame(height: 74)
-                            // TextEditor insets its text 5 pt; pull it back onto the row's edge.
-                            .padding(.horizontal, -5)
+                SettingsGroup {
+                    SettingsRow(AppStrings.Setup.spellingFixesLabel) {
+                        Text(AppStrings.Setup.spellingFixesSublabel)
+                            .foregroundStyle(.secondary)
                     }
+                    TextEditor(text: $model.spellingFixes)
+                        .font(.body)
+                        .scrollContentBackground(.hidden)
+                        .scrollIndicators(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityLabel(AppStrings.Setup.spellingFixesLabel)
+                        .frame(height: 74)
+                        // TextEditor insets its text 5 pt; pull it back onto the row's edge.
+                        .padding(.horizontal, -5)
+                        .padding(.bottom, 8)
                 }
 
                 if !model.permissionNeeds.isEmpty {
-                    Section {
-                        ForEach(model.permissionNeeds) { need in
-                            LabeledContent {
-                                Text(need.status)
-                                Button(need.buttonTitle) { resolve(need.kind) }
-                            } label: {
+                    SettingsGroup {
+                        ForEach(Array(model.permissionNeeds.enumerated()), id: \.element.id) { index, need in
+                            if index > 0 { Divider() }
+                            SettingsRow {
                                 HStack(spacing: 8) {
                                     Circle().fill(Self.need).frame(width: 8, height: 8)
                                     Text(need.name)
+                                }
+                            } value: {
+                                HStack(spacing: 10) {
+                                    Text(need.status).foregroundStyle(.secondary)
+                                    Button(need.buttonTitle) { resolve(need.kind) }
                                 }
                             }
                         }
                     }
                 }
             }
-            .formStyle(.grouped)
-            .scrollDisabled(true)
+            .padding(20)
 
             VStack(alignment: .leading, spacing: 12) {
                 if let error = model.saveError {
@@ -315,6 +377,19 @@ private struct SetupForm: View {
         }
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A pop-up showing its value as plain text with the system's chevron.
+    private func menu<Value: Hashable, Options: View>(
+        _ title: String,
+        selection: Binding<Value>,
+        @ViewBuilder options: () -> Options
+    ) -> some View {
+        Picker(title, selection: selection, content: options)
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .buttonStyle(.borderless)
+            .fixedSize()
     }
 }
 

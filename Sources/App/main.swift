@@ -410,16 +410,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 #if DEBUG
 private enum QARenderRunner {
-    static func run(to dir: URL) {
+    /// `scale` 1 draws the panel as a standard-resolution monitor shows it (the
+    /// Mac mini's is 1920×1080 at 1x), where a half-point line can vanish. It
+    /// renders the panel only and puts nothing on screen; Settings at 1x is
+    /// `--qa-window`, because SwiftUI's on-screen drawing differs from this.
+    static func run(to dir: URL, scale: Int = 2) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let panelOnly = scale == 1
         let panel = FloatingPanel()
-        panel.show()
+        if !panelOnly { panel.show() }
 
         func capture2xRep(_ view: NSView) -> NSBitmapImageRep? {
             view.layoutSubtreeIfNeeded()
             view.displayIfNeeded()
             let bounds = view.bounds
-            let scale = 2
             let pxW = max(1, Int(ceil(bounds.width)) * scale)
             let pxH = max(1, Int(ceil(bounds.height)) * scale)
             guard let rep = NSBitmapImageRep(
@@ -499,27 +503,12 @@ private enum QARenderRunner {
         let lightBackdrop = renderOverLightBackdrop(panelView: panel.waveformView)
         snapView2x(lightBackdrop, "s08_panel_over_light_bg.png")
 
+        if panelOnly { return }
         panel.dismiss()
 
         // s09 & s10: Settings in Dark (healthy — permissions section hidden!) & Light (missing Accessibility — only that row shown!)
         NSApp.activate(ignoringOtherApps: true)
-        let qaController = SetupConfigurationController(
-            loadAPIKey: { "gsk_example_placeholder_key_for_qa" },
-            loadSelectedModelID: { "whisper-large-v3" },
-            loadSelectedMicrophoneID: { "BlackHole2ch_UID" },
-            loadInputGain: { 1.5 },
-            loadInputDevices: {
-                [
-                    AudioDevice(uid: "BlackHole2ch_UID", name: "BlackHole 2ch", deviceID: 1),
-                    AudioDevice(uid: "KG33_UID", name: "KG-33", deviceID: 2)
-                ]
-            },
-            saveAPIKey: { _ in },
-            savePreferences: { _, _, _ in },
-            loadSpellingFixes: {
-                "Celedom: Celadon, Celedon\nGroqDictate: grog dictate, grok dictate\nGroq: grog, grok"
-            }
-        )
+        let qaController = makeQAController()
 
         let allGranted = PermissionService.Snapshot(
             microphone: .authorized,
@@ -570,6 +559,47 @@ private enum QARenderRunner {
             target: nil
         )
         snapView2x(renderMenuSnapshot(menu: attentionMenu), "s12_menu_attention.png")
+    }
+
+    private static func makeQAController() -> SetupConfigurationController {
+        SetupConfigurationController(
+            loadAPIKey: { "gsk_example_placeholder_key_for_qa" },
+            loadSelectedModelID: { "whisper-large-v3" },
+            loadSelectedMicrophoneID: { "BlackHole2ch_UID" },
+            loadInputGain: { 1.5 },
+            loadInputDevices: {
+                [
+                    AudioDevice(uid: "BlackHole2ch_UID", name: "BlackHole 2ch", deviceID: 1),
+                    AudioDevice(uid: "KG33_UID", name: "KG-33", deviceID: 2)
+                ]
+            },
+            saveAPIKey: { _ in },
+            savePreferences: { _, _, _ in },
+            loadSpellingFixes: {
+                "Celedom: Celadon, Celedon\nGroqDictate: grog dictate, grok dictate\nGroq: grog, grok"
+            }
+        )
+    }
+
+    /// Keeps Settings open behind every other window, without activating, so
+    /// its real on-screen pixels can be captured by window id (SwiftUI's own
+    /// drawing differs from an offscreen render at 1x).
+    static func holdSettingsWindow(dark: Bool, needsPermission: Bool, seconds: TimeInterval) {
+        let granted = PermissionService.Snapshot(
+            microphone: .authorized, accessibility: .trusted, listenEvent: .granted, postEvent: .granted
+        )
+        let retoggle = PermissionService.Snapshot(
+            microphone: .authorized, accessibility: .trusted, listenEvent: .granted, postEvent: .denied
+        )
+        let win = SetupWindow(configurationController: makeQAController(), enableLiveMicPreview: false)
+        win.applyQAOverrides(permissions: needsPermission ? retoggle : granted, meterLevel: 0.62)
+        win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        win.level = .normal
+        win.orderBack(nil)
+        print("WINDOW pid=\(ProcessInfo.processInfo.processIdentifier) id=\(win.windowNumber)")
+        fflush(stdout)
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+        win.orderOut(nil)
     }
 
     private static func renderOverLightBackdrop(panelView: NSView) -> NSView {
@@ -681,10 +711,21 @@ private enum QARenderRunner {
 
 #if DEBUG
 let args = CommandLine.arguments
-if args.count == 3, args[1] == "--qa-render" {
+if args.count >= 3, args[1] == "--qa-render" {
     let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
-    QARenderRunner.run(to: URL(fileURLWithPath: args[2], isDirectory: true))
+    let scale = args.contains("1x") ? 1 : 2
+    app.setActivationPolicy(scale == 1 ? .accessory : .regular)
+    QARenderRunner.run(to: URL(fileURLWithPath: args[2], isDirectory: true), scale: scale)
+    exit(0)
+}
+if args.count >= 2, args[1] == "--qa-window" {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    QARenderRunner.holdSettingsWindow(
+        dark: !args.contains("light"),
+        needsPermission: args.contains("permission"),
+        seconds: 45
+    )
     exit(0)
 }
 #endif

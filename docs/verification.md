@@ -80,6 +80,13 @@ Run these against a Debug or release-candidate build when the touched area warra
 7. Confirm the transcript remains in the clipboard / clipboard history after auto-paste.
 8. Press `Esc` while recording and while processing; confirm the panel dismisses and late work is ignored.
 
+### How it looks
+
+The Mac this app lives on drives a 1920×1080 monitor at standard resolution (1x), where a half-point line can lose edges that a 2x render keeps. Judge Mac UI on 1x pixels, in dark and light:
+
+- Settings: a Debug build run as `GroqDictate --qa-window [light] [permission]` holds the window with sample values behind every other window for 45 seconds without activating; capture it by window id (`cua-driver get_window_state`), which returns the real on-screen pixels.
+- Panel: `GroqDictate --qa-render <dir> 1x` draws each panel state at 1x and puts nothing on screen. Without `1x` it renders panel, Settings and menus at 2x and briefly shows windows.
+
 ### Settings
 
 1. Open Settings from the menu bar.
