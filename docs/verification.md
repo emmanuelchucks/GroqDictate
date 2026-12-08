@@ -83,10 +83,11 @@ Run these against a Debug or release-candidate build when the touched area warra
 
 ### How it looks
 
-The Mac this app lives on drives a 1920×1080 monitor at standard resolution (1x), where a half-point line can lose edges that a 2x render keeps. Judge Mac UI on 1x pixels, in dark and light:
+Judge Mac UI on the pixels the Mac it lives on really draws: a 1920×1080 monitor at standard resolution (1x), in dark and light. A 2x offscreen render hides things a real window shows, such as a scrollbar track that appears when a mouse is attached.
 
-- Settings: a Debug build run as `GroqDictate --qa-window [light] [permission]` holds the window with sample values behind every other window for 45 seconds without activating; capture it by window id (`cua-driver get_window_state`), which returns the real on-screen pixels.
+- Settings: a Debug build run as `GroqDictate --qa-window [light] [permission]` holds the window with sample values behind every other window for 45 seconds without activating; capture it by window id (`cua-driver get_window_state`), which returns the real on-screen pixels. Compare it with System Settings captured the same way.
 - Panel: `GroqDictate --qa-render <dir> 1x` draws each panel state at 1x and puts nothing on screen. Without `1x` it renders panel, Settings and menus at 2x and briefly shows windows.
+- The build you look at must carry the same SDK stamp as the installed app (`otool -l <binary> | grep -A4 LC_BUILD_VERSION`, `sdk 27.2` today). macOS draws an app stamped with an SDK older than 26 in the previous style (outlined, small-radius form sections), so a wrongly stamped check build shows a window he will never see. `xcodebuild` stamps Xcode's SDK for Debug and Release alike; a SwiftPM build stamps the deployment target instead.
 
 ### Settings
 

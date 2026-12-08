@@ -596,6 +596,7 @@ private enum QARenderRunner {
         win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         win.level = .normal
         win.orderBack(nil)
+        win.clearInitialFocusIfKeySaved()
         print("WINDOW pid=\(ProcessInfo.processInfo.processIdentifier) id=\(win.windowNumber)")
         fflush(stdout)
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
