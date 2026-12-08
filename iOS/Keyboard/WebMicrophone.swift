@@ -23,6 +23,7 @@ final class WebMicrophone: NSObject {
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: configuration)
         webView.isUserInteractionEnabled = false
         webView.alpha = 0.01
+        webView.accessibilityElementsHidden = true
         super.init()
         configuration.userContentController.add(MessageRelay(self), name: "mic")
         webView.uiDelegate = self
