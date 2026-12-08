@@ -44,7 +44,7 @@ Wireless Bluetooth microphones can take a moment to wake on macOS. If the panel 
 
 ### iPhone keyboard
 
-For quick entries without leaving the app you're typing in, add the GroqDictate keyboard (Settings › General › Keyboard › Keyboards › Add New Keyboard) and turn on **Allow Full Access**, which it needs for the microphone and for Groq. Switch to it with the globe key, tap the button to record and again to stop; the text goes in at the cursor and onto the clipboard. It uses the API key and spelling fixes saved in the app. A take that wasn't inserted (no connection, or the keyboard closed mid-take) waits for Retry until the next take replaces it, so long recordings belong in the app.
+For quick entries without leaving the app you're typing in, add the GroqDictate keyboard (Settings › General › Keyboard › Keyboards › Add New Keyboard) and turn on **Allow Full Access**, which it needs for the microphone and for Groq. Switch to it with the globe key, tap the wide key to record and again to stop; the text goes in at the cursor and onto the clipboard. It uses the API key and spelling fixes saved in the app. A take that wasn't inserted (no connection, or the keyboard closed mid-take) waits for Retry until the next take replaces it, so long recordings belong in the app.
 
 ## For Developers
 

@@ -53,5 +53,5 @@ Good enough means: fast, boring, zero-friction daily dictation where words don't
 - **2026-11:** Silero VAD Core ML CPU-only + dropped-stretch resend + post-transcription `SpellingFixes` (`docs/transcript-cleanup.md`).
 - **2026-12-03:** Align macOS HUD, Settings, and menu bar with iOS GroqDictate and CallAssist minimalism; `make install` enforces `TeamIdentifier=G729H95F8U`.
 - **2026-12-03:** Empirical real-audio test (3 Mac captures, 84–137 s) confirmed `whisper-large-v3` fixes multiple `turbo` errors (`shared core`, `control my Mac`, `diagnostic.jsonl`, `vanishes under`) while pause-splitting hurt punctuation and silence padding added nothing.
-- **2026-12-08:** iPhone faster entry is a keyboard extension (no app switch, text inserted at the cursor), chosen by Emmanuel over the Control Centre button, which still opens the app (7 Dec spike, `OPEN.md` in the project home).
+- **2026-12-08:** iPhone faster entry is a keyboard extension (no app switch, text inserted at the cursor), chosen by Emmanuel over the Control Centre button, which still opens the app (7 Dec spike).
 - **2026-12-03:** Consolidate shared code into `Packages/GroqDictateCore`, drop `GroqModelValidator` ("Checking Groq…") with Mac invalid-key audio retention + auto-retry on Save, and keep Mac's proven lossless `AudioQueue` capture instead of `AVAudioEngine`.

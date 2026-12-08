@@ -8,8 +8,9 @@ struct KeyboardKeys {
     let deleteBackward: () -> Void
 }
 
-/// A status line, the record button, and the few keys needed around a dictation.
-/// The status line keeps its height in every phase so the button never moves.
+/// A status line, one wide pad to record on, and the keys needed around a
+/// dictation, at the system keyboard's height so the page doesn't jump when
+/// switching to it. The status line keeps its height so the pad never moves.
 struct KeyboardView: View {
     @ObservedObject var dictation: KeyboardDictation
     let keys: KeyboardKeys
@@ -17,12 +18,11 @@ struct KeyboardView: View {
     var body: some View {
         VStack(spacing: 0) {
             status
-                .frame(height: 44)
+                .frame(height: 42)
                 .padding(.horizontal, 16)
 
-            Spacer(minLength: 0)
-            recordButton
-            Spacer(minLength: 0)
+            recordPad
+                .padding(.horizontal, 4)
 
             HStack(spacing: 6) {
                 if keys.showsGlobe {
@@ -35,15 +35,16 @@ struct KeyboardView: View {
                     Text("space")
                 }
                 DeleteKey(deleteBackward: keys.deleteBackward)
-                    .frame(width: 46)
+                    .frame(width: 42)
                 KeyButton(kind: .function, action: { keys.insert("\n") }) {
-                    Image(systemName: "return")
+                    Text("return")
                 }
-                .frame(width: 88)
+                .frame(width: 97)
             }
-            .frame(height: 42)
-            .padding(.horizontal, 3)
-            .padding(.bottom, 4)
+            .frame(height: 45)
+            .padding(.horizontal, 4)
+            .padding(.top, 10)
+            .padding(.bottom, 5)
         }
         .padding(.top, 4)
     }
@@ -94,25 +95,22 @@ struct KeyboardView: View {
         }
     }
 
-    private var recordButton: some View {
+    private var recordPad: some View {
         Button(action: dictation.toggle) {
             ZStack {
-                if case .recording = dictation.phase {
-                    Circle()
-                        .fill(EmberTheme.live)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isRecording ? EmberTheme.live : KeyStyle.letter.fill)
+                    .shadow(color: KeyStyle.shadow, radius: 0, y: 1)
+                if isRecording {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(.white)
                         .frame(width: 32, height: 32)
                 } else {
-                    Circle()
-                        .fill(KeyStyle.letter.fill)
-                        .shadow(color: KeyStyle.shadow, radius: 0, y: 1)
                     EmberHairlines(color: EmberTheme.live)
-                        .scaleEffect(0.7)
+                        .scaleEffect(0.8)
                 }
             }
-            .frame(width: 104, height: 104)
-            .contentShape(Circle())
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!isRecordEnabled)
@@ -172,7 +170,7 @@ private struct KeyButton<Label: View>: View {
     var body: some View {
         Button(action: action) {
             label()
-                .font(.system(size: 17))
+                .font(.system(size: 16))
                 .foregroundStyle(.primary)
                 .key(kind)
         }
