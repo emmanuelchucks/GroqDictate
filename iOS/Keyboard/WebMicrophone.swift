@@ -15,6 +15,8 @@ final class WebMicrophone: NSObject {
     private var converter: AVAudioConverter?
     private var inputFormat: AVAudioFormat?
     private let outputFormat = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+    /// Loudness of each chunk as it arrives, 0 (silence) to 1.
+    var onLevel: (Float) -> Void = { _ in }
 
     override init() {
         let configuration = WKWebViewConfiguration()
@@ -74,7 +76,20 @@ final class WebMicrophone: NSObject {
         data.withUnsafeBytes { raw in
             buffer.int16ChannelData![0].update(from: raw.bindMemory(to: Int16.self).baseAddress!, count: Int(buffer.frameLength))
         }
+        onLevel(Self.level(of: buffer))
         convert(buffer)
+    }
+
+    /// RMS on a -50 to -10 dBFS scale, which covers quiet speech to loud.
+    private static func level(of buffer: AVAudioPCMBuffer) -> Float {
+        let samples = UnsafeBufferPointer(start: buffer.int16ChannelData![0], count: Int(buffer.frameLength))
+        guard !samples.isEmpty else { return 0 }
+        let meanSquare = samples.reduce(Float(0)) { sum, sample in
+            let value = Float(sample) / 32768
+            return sum + value * value
+        } / Float(samples.count)
+        let decibels = 10 * log10(max(meanSquare, 1e-10))
+        return min(max((decibels + 50) / 40, 0), 1)
     }
 
     /// Resamples to 16 kHz; nil drains what the converter still holds.

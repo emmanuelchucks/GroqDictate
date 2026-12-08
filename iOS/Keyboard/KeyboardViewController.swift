@@ -8,7 +8,14 @@ final class KeyboardViewController: UIInputViewController {
         super.viewDidLoad()
         dictation.hasFullAccess = { [unowned self] in hasFullAccess }
         dictation.insert = { [unowned self] text in
-            textDocumentProxy.insertText(Self.spaced(text, after: textDocumentProxy.documentContextBeforeInput))
+            let spaced = Self.spaced(text, after: textDocumentProxy.documentContextBeforeInput)
+            textDocumentProxy.insertText(spaced)
+            return spaced
+        }
+        dictation.removeBeforeCursor = { [unowned self] text in
+            guard textDocumentProxy.documentContextBeforeInput?.hasSuffix(text) == true else { return false }
+            for _ in text { textDocumentProxy.deleteBackward() }
+            return true
         }
 
         let keys = KeyboardKeys(
@@ -30,7 +37,7 @@ final class KeyboardViewController: UIInputViewController {
             hosting.view.topAnchor.constraint(equalTo: view.topAnchor),
             hosting.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        let height = view.heightAnchor.constraint(equalToConstant: 226)
+        let height = view.heightAnchor.constraint(equalToConstant: KeyboardView.height)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         hosting.didMove(toParent: self)

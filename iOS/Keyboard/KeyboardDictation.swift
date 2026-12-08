@@ -16,8 +16,17 @@ final class KeyboardDictation: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .ready
+    /// The latest loudness readings, oldest first, for the live waveform.
+    @Published private(set) var levels = [Float](repeating: 0, count: KeyboardDictation.levelCount)
+    static let levelCount = 64
+    /// The last dictation inserted, while it can still be taken back.
+    @Published private(set) var lastInserted: String?
+    /// Deletes `text` if it is still right before the cursor.
+    var removeBeforeCursor: (String) -> Bool = { _ in false }
+    private var transcription: Task<Void, Never>?
     let microphone = WebMicrophone()
-    var insert: (String) -> Void = { _ in }
+    /// Inserts at the cursor and returns exactly what went in.
+    var insert: (String) -> String = { $0 }
     var hasFullAccess: () -> Bool = { false }
 
     private let client = GroqClient(policy: .iOS)
@@ -66,15 +75,37 @@ final class KeyboardDictation: ObservableObject {
         case .ready, .inserted, .failed:
             Task { await start() }
         case .recording:
-            Task { await stopAndTranscribe() }
+            transcription = Task { await stopAndTranscribe() }
         case .starting, .transcribing, .blocked:
             break
         }
     }
 
+    /// While recording, ends the take without inserting anything; while
+    /// transcribing, stops waiting and keeps the take for Retry.
+    func cancel() {
+        switch phase {
+        case .recording:
+            Task {
+                try? await microphone.stop()
+                try? FileManager.default.removeItem(at: take)
+                phase = .ready
+            }
+        case .transcribing:
+            transcription?.cancel()
+        default:
+            break
+        }
+    }
+
+    func undoLastInsert() {
+        guard let lastInserted, removeBeforeCursor(lastInserted) else { return }
+        self.lastInserted = nil
+    }
+
     func retry() {
         guard canRetry else { return }
-        Task { await transcribe() }
+        transcription = Task { await transcribe() }
     }
 
     private var apiKey: String {
@@ -85,6 +116,12 @@ final class KeyboardDictation: ObservableObject {
         settleTask?.cancel()
         try? FileManager.default.removeItem(at: take)
         phase = .starting
+        levels = [Float](repeating: 0, count: Self.levelCount)
+        microphone.onLevel = { [weak self] level in
+            guard let self else { return }
+            levels.removeFirst()
+            levels.append(level)
+        }
         do {
             try await microphone.start(writingTo: take)
             phase = .recording(since: Date())
@@ -116,14 +153,17 @@ final class KeyboardDictation: ObservableObject {
                 }
             )
             let fixed = fixes.apply(to: text).trimmingCharacters(in: .whitespacesAndNewlines)
+            try Task.checkCancellation()
             try? FileManager.default.removeItem(at: take)
             guard !fixed.isEmpty else {
                 settle(after: .failed(IOSAppStrings.Errors.noSpeechDetected))
                 return
             }
-            insert(fixed)
+            lastInserted = insert(fixed)
             UIPasteboard.general.string = fixed
             settle(after: .inserted)
+        } catch where Task.isCancelled {
+            phase = .failed(IOSAppStrings.Recording.notTranscribed)
         } catch let error as GroqError {
             phase = .failed(IOSAppStrings.message(for: error))
         } catch {
@@ -147,4 +187,7 @@ enum KeyboardStrings {
     static let needsKey = "Add your Groq API key in the GroqDictate app"
     static let inserted = "Inserted"
     static let retry = "Retry"
+    static let starting = "Starting…"
+    static let cancel = "Cancel"
+    static let undo = "Undo"
 }

@@ -63,7 +63,7 @@ Run these on the physical target before treating the iPhone app as reliable:
 7. Terminate and relaunch during a recording; confirm finalized data is recovered and no existing session disappears.
 8. Stop after returning from a locked/background recording and confirm no paused or Resume state appears during finalization.
 9. Save spelling fixes and confirm the transcript, list row, clipboard and notification show the fixed names; confirm "Copy original" appears only on a recording where a phantom phrase was removed.
-10. Keyboard: in another app's text field, dictate with the GroqDictate keyboard and confirm the text is inserted at the cursor (with a space after an existing word) and on the clipboard; close the keyboard mid-take and confirm it reopens with Retry, which inserts the take.
+10. Keyboard: in another app's text field, dictate with the GroqDictate keyboard and confirm the text is inserted at the cursor (with a space after an existing word) and on the clipboard; close the keyboard mid-take and confirm it reopens with Retry, which inserts the take; Cancel while recording inserts nothing, and Undo right after an insert removes exactly what went in.
 11. Human-review the compact UI, waveform branding, copy tone, and recording-state clarity. A simulator has no microphone: a Debug build launched with `-qa-recorder ready|recording|paused|transcribing|copied|failed` shows that recorder state for screenshots.
 
 ## macOS manual checks

@@ -41,6 +41,8 @@ A free Apple team has no App Groups, so the keyboard can't see the app's files o
 
 The keyboard lives only while it's on screen. Closing it mid-take ends the take; a take that wasn't inserted stays in the keyboard's own container and shows "Not transcribed" with Retry the next time it opens, until Retry inserts it or a new take replaces it. Long recordings belong in the app, whose parts survive anything.
 
+Cancel while recording stops the microphone and deletes the take; while transcribing it cancels the request and keeps the take for Retry. After an insert, `KeyboardDictation` remembers exactly what went in (with its leading space), and Undo deletes that many characters only if the text before the cursor still ends with it; any key typed since turns Undo off. The live waveform comes from `WebMicrophone`, which measures each chunk's loudness (RMS on a -50 to -10 dBFS scale) as it arrives and keeps the last 64 readings.
+
 Visual identity is shared with macOS: the waveform icon, near-black base, orange accent, compact status language, and calm actionable errors. Controls remain platform-native rather than reproducing the macOS floating panel literally.
 
 ## Runtime surfaces

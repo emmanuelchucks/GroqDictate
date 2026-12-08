@@ -1,5 +1,6 @@
 import GroqDictateCore
 import SwiftUI
+import UIKit
 
 struct KeyboardKeys {
     let showsGlobe: Bool
@@ -8,207 +9,887 @@ struct KeyboardKeys {
     let deleteBackward: () -> Void
 }
 
-/// A status line, the record button, and the few keys needed around a dictation.
-/// The status line keeps its height in every phase so the button never moves.
+/// A readout card (timer, waveform, status) beside a thumb column of delete,
+/// the record disc and return. Cancel and Undo share one key, the keyboard's
+/// Esc. Every key keeps its place in every state, so nothing moves.
 struct KeyboardView: View {
+    static let height: CGFloat = 226
+
     @ObservedObject var dictation: KeyboardDictation
     let keys: KeyboardKeys
 
+    @State private var capturedDuration: TimeInterval = 0
+    @State private var hasCapturedDuration = false
+    @State private var transcribingStartedAt: Date = .now
+    @State private var editedSinceInsert = false
+
     var body: some View {
-        VStack(spacing: 0) {
-            status
-                .frame(height: 44)
-                .padding(.horizontal, 16)
-
-            Spacer(minLength: 0)
-            recordButton
-            Spacer(minLength: 0)
-
-            HStack(spacing: 6) {
-                if keys.showsGlobe {
-                    KeyButton(kind: .function, action: keys.nextKeyboard) {
-                        Image(systemName: "globe")
-                    }
-                    .frame(width: 46)
-                }
-                KeyButton(kind: .letter, action: { keys.insert(" ") }) {
-                    Text("space")
-                }
-                DeleteKey(deleteBackward: keys.deleteBackward)
-                    .frame(width: 46)
-                KeyButton(kind: .function, action: { keys.insert("\n") }) {
-                    Image(systemName: "return")
-                }
-                .frame(width: 88)
-            }
-            .frame(height: 42)
-            .padding(.horizontal, 3)
-            .padding(.bottom, 4)
+        HStack(spacing: Metrics.columnSpacing) {
+            leftColumn
+            rightThumbColumn
         }
-        .padding(.top, 4)
+        .padding(.horizontal, Metrics.outerHorizontal)
+        .padding(.top, Metrics.outerTop)
+        .padding(.bottom, Metrics.outerBottom)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: dictation.phase) { oldPhase, newPhase in
+            if case .recording(let since) = oldPhase {
+                capturedDuration = max(0, Date().timeIntervalSince(since))
+                hasCapturedDuration = true
+            }
+            switch newPhase {
+            case .starting:
+                capturedDuration = 0
+                hasCapturedDuration = false
+            case .recording(let since):
+                capturedDuration = max(0, Date().timeIntervalSince(since))
+                hasCapturedDuration = true
+            case .transcribing:
+                transcribingStartedAt = Date()
+            case .inserted:
+                editedSinceInsert = false
+            case .ready, .failed, .blocked:
+                break
+            }
+        }
     }
 
-    @ViewBuilder private var status: some View {
-        HStack(spacing: 8) {
-            switch dictation.phase {
-            case .ready:
-                EmptyView()
-            case .starting:
-                ProgressView()
-            case .recording(let since):
-                TimelineView(.periodic(from: since, by: 1)) { context in
-                    Text(DurationFormatting.format(context.date.timeIntervalSince(since)))
-                        .font(.title3.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(EmberTheme.live)
-                }
-            case .transcribing:
-                ProgressView()
-                Text(IOSAppStrings.Recording.transcribing)
-                    .font(.callout.weight(.semibold))
-            case .inserted:
-                Image(systemName: "checkmark").fontWeight(.bold)
+    // MARK: - Left Column (Readout + Fixed Bottom Row)
+
+    private var leftColumn: some View {
+        VStack(spacing: Metrics.rowSpacing) {
+            readoutCard
+            bottomLeftKeyRow
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var readoutCard: some View {
+        readoutContent
+            .padding(.horizontal, 18)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                ConsolePalette.surfaceFill,
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(ConsolePalette.surfaceBorder, lineWidth: 1)
+            }
+            .shadow(color: ConsolePalette.surfaceShadow, radius: 0, y: 1)
+    }
+
+    @ViewBuilder
+    private var readoutContent: some View {
+        switch dictation.phase {
+        case .failed(let message):
+            failedReadout(message: message)
+        case .blocked(let message):
+            blockedReadout(message: message)
+        case .ready, .starting, .recording, .transcribing, .inserted:
+            instrumentReadout
+        }
+    }
+
+    private var instrumentReadout: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            timerRow
+                .frame(height: 34, alignment: .leading)
+
+            Spacer(minLength: 0)
+
+            HairlineWaveform(
+                phase: dictation.phase,
+                levels: dictation.levels,
+                transcribingStartedAt: transcribingStartedAt
+            )
+            .frame(maxWidth: .infinity)
+            .frame(height: 38)
+
+            Spacer(minLength: 0)
+
+            statusCaption
+                .lineLimit(1)
+                .frame(height: 20, alignment: .leading)
+        }
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var timerRow: some View {
+        switch dictation.phase {
+        case .ready, .starting:
+            Text(DurationFormatting.format(0))
+                .font(Self.timerFont)
+                .monospacedDigit()
+                .foregroundStyle(Color(uiColor: .tertiaryLabel))
+
+        case .recording(let since):
+            TimelineView(.periodic(from: since, by: 1)) { context in
+                Text(DurationFormatting.format(max(0, context.date.timeIntervalSince(since))))
+                    .font(Self.timerFont)
+                    .monospacedDigit()
+                    .foregroundStyle(Color(uiColor: .label))
+            }
+
+        case .transcribing, .inserted:
+            // The length of the take just recorded; Retry has none to show.
+            Text(DurationFormatting.format(capturedDuration))
+                .font(Self.timerFont)
+                .monospacedDigit()
+                .foregroundStyle(Color(uiColor: dictation.phase == .transcribing ? .secondaryLabel : .label))
+                .opacity(hasCapturedDuration ? 1 : 0)
+
+        case .failed, .blocked:
+            EmptyView()
+        }
+    }
+
+    private static let timerFont = Font.system(size: 31, weight: .semibold)
+
+    @ViewBuilder
+    private var statusCaption: some View {
+        switch dictation.phase {
+        case .ready:
+            Text(IOSAppStrings.Recording.ready)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(Color(uiColor: .secondaryLabel))
+
+        case .starting:
+            Text(KeyboardStrings.starting)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(Color(uiColor: .secondaryLabel))
+
+        case .recording:
+            Text(IOSAppStrings.Recording.recording)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(EmberTheme.live)
+
+        case .transcribing:
+            Text(IOSAppStrings.Recording.transcribing)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(Color(uiColor: .secondaryLabel))
+
+        case .inserted:
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11.5, weight: .bold))
                 Text(KeyboardStrings.inserted)
-                    .font(.callout.weight(.semibold))
-            case .failed(let message):
+                    .font(.system(size: 13.5, weight: .semibold))
+            }
+            .foregroundStyle(Color(uiColor: .label))
+
+        case .failed, .blocked:
+            EmptyView()
+        }
+    }
+
+    private func failedReadout(message: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(EmberTheme.need)
                 Text(message)
-                    .font(.callout)
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .foregroundStyle(Color(uiColor: .label))
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.9)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if dictation.canRetry {
+                RetryPill(action: dictation.retry)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private func blockedReadout(message: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(EmberTheme.need)
+                .padding(.top, 2)
+            Text(message)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(Color(uiColor: .secondaryLabel))
+                .lineLimit(4)
+                .minimumScaleFactor(0.9)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private var bottomLeftKeyRow: some View {
+        HStack(spacing: Metrics.keySpacing) {
+            if keys.showsGlobe {
+                KeyButton(kind: .function, isDisabled: false, action: keys.nextKeyboard) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 17, weight: .regular))
+                }
+                .frame(width: Metrics.globeKeyWidth)
+                .accessibilityLabel("Next keyboard")
+            }
+
+            takeBackKey
+                .frame(width: Metrics.takeBackKeyWidth)
+
+            KeyButton(kind: .letter, isDisabled: isEditingDisabled) {
+                editedSinceInsert = true
+                keys.insert(" ")
+            } label: {
+                Text("space")
+            }
+        }
+        .frame(height: Metrics.keyHeight)
+    }
+
+    private var takeBackKey: some View {
+        let showingCancel = isActiveCapture
+        return KeyButton(
+            kind: .function,
+            isDisabled: showingCancel ? dictation.phase == .starting : !canShowUndo
+        ) {
+            if showingCancel {
+                dictation.cancel()
+            } else {
+                editedSinceInsert = true
+                dictation.undoLastInsert()
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: showingCancel ? "xmark" : "arrow.uturn.backward")
+                    .font(.system(size: 12, weight: .bold))
+                Text(showingCancel ? KeyboardStrings.cancel : KeyboardStrings.undo)
+                    .font(.system(size: 15, weight: .medium))
                     .lineLimit(1)
-                if dictation.canRetry {
-                    Button(KeyboardStrings.retry, action: dictation.retry)
-                        .font(.callout.weight(.semibold))
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
-                        .tint(.primary)
-                        .controlSize(.small)
-                }
-            case .blocked(let message):
-                Text(message)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
             }
         }
+        .accessibilityLabel(showingCancel ? "Cancel dictation" : "Undo last dictation")
     }
 
-    private var recordButton: some View {
-        Button(action: dictation.toggle) {
-            ZStack {
-                if case .recording = dictation.phase {
-                    Circle()
-                        .fill(EmberTheme.live)
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(.white)
-                        .frame(width: 32, height: 32)
-                } else {
-                    Circle()
-                        .fill(KeyStyle.letter.fill)
-                        .shadow(color: KeyStyle.shadow, radius: 0, y: 1)
-                    EmberHairlines(color: EmberTheme.live)
-                        .scaleEffect(0.7)
-                }
+    // MARK: - Right Thumb Column (Delete / Record Disc / Return)
+
+    private var rightThumbColumn: some View {
+        VStack(spacing: Metrics.rowSpacing) {
+            DeleteKey(isDisabled: isEditingDisabled) {
+                editedSinceInsert = true
+                keys.deleteBackward()
             }
-            .frame(width: 104, height: 104)
-            .contentShape(Circle())
+            .frame(height: Metrics.keyHeight)
+
+            recordDisc
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            KeyButton(kind: .function, isDisabled: isEditingDisabled) {
+                editedSinceInsert = true
+                keys.insert("\n")
+            } label: {
+                Text("return")
+            }
+            .frame(height: Metrics.keyHeight)
         }
-        .buttonStyle(.plain)
+        .frame(width: Metrics.rightColumnWidth)
+    }
+
+    private var recordDisc: some View {
+        let liveLevel = CGFloat(dictation.levels.last ?? 0)
+        return Button(action: dictation.toggle) {
+            RecordDiscFace(phase: dictation.phase, liveLevel: liveLevel)
+        }
+        .buttonStyle(RecordDiscButtonStyle(isEnabled: isRecordEnabled))
         .disabled(!isRecordEnabled)
-        .opacity(isRecordEnabled ? 1 : 0.4)
-        .accessibilityLabel(isRecording ? "Stop dictating" : "Dictate")
+        .accessibilityLabel(isRecordingOrStarting ? "Stop and insert" : "Dictate")
     }
 
-    private var isRecording: Bool {
-        if case .recording = dictation.phase { return true }
-        return false
+    // MARK: - Phase Queries
+
+    private var isActiveCapture: Bool {
+        switch dictation.phase {
+        case .starting, .recording, .transcribing:
+            return true
+        case .ready, .inserted, .failed, .blocked:
+            return false
+        }
+    }
+
+    private var isEditingDisabled: Bool {
+        isActiveCapture
+    }
+
+    private var isRecordingOrStarting: Bool {
+        switch dictation.phase {
+        case .starting, .recording:
+            return true
+        case .ready, .transcribing, .inserted, .failed, .blocked:
+            return false
+        }
+    }
+
+    private var canShowUndo: Bool {
+        guard dictation.lastInserted != nil, !editedSinceInsert else { return false }
+        switch dictation.phase {
+        case .ready, .inserted:
+            return true
+        case .starting, .recording, .transcribing, .failed, .blocked:
+            return false
+        }
     }
 
     private var isRecordEnabled: Bool {
         switch dictation.phase {
-        case .ready, .recording, .inserted, .failed: return true
-        case .starting, .transcribing, .blocked: return false
+        case .ready, .recording, .inserted, .failed:
+            return true
+        case .starting, .transcribing, .blocked:
+            return false
         }
     }
 }
 
-/// The system keyboard's key colours.
-private enum KeyStyle {
-    case letter, function
+// MARK: - Metrics
 
-    var fill: Color {
-        switch self {
-        case .letter:
-            return Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.42, alpha: 1) : .white })
-        case .function:
-            return Color(UIColor {
-                $0.userInterfaceStyle == .dark
-                    ? UIColor(white: 0.27, alpha: 1)
-                    : UIColor(red: 0.67, green: 0.70, blue: 0.74, alpha: 1)
-            })
+private enum Metrics {
+    static let outerHorizontal: CGFloat = 6
+    static let outerTop: CGFloat = 6
+    static let outerBottom: CGFloat = 4
+    static let columnSpacing: CGFloat = 8
+    static let rowSpacing: CGFloat = 8
+    static let keySpacing: CGFloat = 6
+    static let keyHeight: CGFloat = 42
+    static let globeKeyWidth: CGFloat = 42
+    static let takeBackKeyWidth: CGFloat = 92
+    static let rightColumnWidth: CGFloat = 102
+    static let discDiameter: CGFloat = 88
+    static let haloBaseDiameter: CGFloat = 98
+}
+
+// MARK: - Disc Views
+
+private struct RecordDiscFace: View {
+    let phase: KeyboardDictation.Phase
+    let liveLevel: CGFloat
+
+    var body: some View {
+        ZStack {
+            switch phase {
+            case .recording:
+                Circle()
+                    .stroke(EmberTheme.live.opacity(0.40), lineWidth: 1.5)
+                    .frame(
+                        width: Metrics.haloBaseDiameter + 4 * liveLevel,
+                        height: Metrics.haloBaseDiameter + 4 * liveLevel
+                    )
+                    .animation(.easeOut(duration: 0.1), value: liveLevel)
+                Circle()
+                    .fill(EmberTheme.live)
+                    .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)
+                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                    .fill(.white)
+                    .frame(width: 28, height: 28)
+
+            case .starting:
+                Circle()
+                    .stroke(EmberTheme.live.opacity(0.45), lineWidth: 1.5)
+                    .frame(width: Metrics.haloBaseDiameter, height: Metrics.haloBaseDiameter)
+                Circle()
+                    .fill(ConsolePalette.surfaceFill)
+                    .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)
+                    .shadow(color: ConsolePalette.surfaceShadow, radius: 0, y: 1)
+                DiscHairlines(color: EmberTheme.live.opacity(0.72))
+
+            case .transcribing:
+                Circle()
+                    .fill(ConsolePalette.surfaceFill)
+                    .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)
+                    .shadow(color: ConsolePalette.surfaceShadow, radius: 0, y: 1)
+                Circle()
+                    .strokeBorder(ConsolePalette.discBorder, lineWidth: 1)
+                    .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)
+                DiscHairlines(color: Color(uiColor: .tertiaryLabel))
+
+            case .blocked:
+                Circle()
+                    .fill(ConsolePalette.surfaceFill)
+                    .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)
+                Circle()
+                    .strokeBorder(ConsolePalette.discBorder.opacity(0.55), lineWidth: 1)
+                    .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)
+                DiscHairlines(color: Color(uiColor: .quaternaryLabel))
+
+            case .ready, .inserted, .failed:
+                Circle()
+                    .fill(ConsolePalette.surfaceFill)
+                    .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)
+                    .shadow(color: ConsolePalette.surfaceShadow, radius: 0, y: 1)
+                Circle()
+                    .strokeBorder(ConsolePalette.discBorder, lineWidth: 1)
+                    .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)
+                DiscHairlines(color: EmberTheme.live)
+            }
+        }
+        // Matches rightColumnWidth so the live halo never clips or shifts neighbors;
+        // +0.5 pt balances the 1 pt bottom shadow of DeleteKey above it.
+        .frame(width: Metrics.rightColumnWidth, height: Metrics.rightColumnWidth)
+        .offset(y: 0.5)
+        .contentShape(Circle())
+    }
+}
+
+private struct RecordDiscButtonStyle: ButtonStyle {
+    let isEnabled: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && isEnabled ? 0.96 : 1.0)
+            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+    }
+}
+
+private struct DiscHairlines: View {
+    let color: Color
+    private static let heights: [CGFloat] = [0.22, 0.46, 0.8, 0.56, 1.0, 0.68, 0.36, 0.6, 0.28]
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 4.5) {
+            ForEach(Self.heights.indices, id: \.self) { index in
+                Capsule()
+                    .fill(color)
+                    .frame(width: 2, height: 38 * Self.heights[index])
+            }
+        }
+    }
+}
+
+// MARK: - Hairline Waveform
+
+private struct HairlineWaveform: View {
+    let phase: KeyboardDictation.Phase
+    let levels: [Float]
+    let transcribingStartedAt: Date
+
+    var body: some View {
+        TimelineView(.animation(paused: phase != .transcribing)) { timeline in
+            let sweepElapsed = max(0, timeline.date.timeIntervalSince(transcribingStartedAt))
+            Canvas { context, size in
+                drawBars(in: &context, size: size, sweepElapsed: sweepElapsed)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func drawBars(in context: inout GraphicsContext, size: CGSize, sweepElapsed: TimeInterval) {
+        guard size.width > 8, size.height > 4 else { return }
+
+        let strokeWidth: CGFloat = 1.5
+        let minPitch: CGFloat = 3.4
+        let maxBars = max(16, Int(floor(size.width / minPitch)))
+        let count = min(max(1, levels.count), maxBars)
+        let pitch = count > 1 ? (size.width - strokeWidth) / CGFloat(count - 1) : 0
+        let startX = strokeWidth / 2
+        let midY = size.height / 2
+        let maxHalfH = max(strokeWidth / 2, (size.height - strokeWidth) / 2)
+        let sampleOffset = max(0, levels.count - count)
+        let hasRecordedSignal = levels.contains { $0 > 0.03 }
+
+        switch phase {
+        case .ready:
+            drawDots(
+                in: &context,
+                count: count,
+                startX: startX,
+                pitch: pitch,
+                midY: midY,
+                diameter: strokeWidth
+            )
+
+        case .starting:
+            if hasRecordedSignal {
+                drawLiveVoice(
+                    in: &context,
+                    count: count,
+                    sampleOffset: sampleOffset,
+                    startX: startX,
+                    pitch: pitch,
+                    midY: midY,
+                    maxHalfH: maxHalfH,
+                    strokeWidth: strokeWidth
+                )
+            } else {
+                drawDots(
+                    in: &context,
+                    count: count,
+                    startX: startX,
+                    pitch: pitch,
+                    midY: midY,
+                    diameter: strokeWidth
+                )
+            }
+
+        case .recording:
+            drawLiveVoice(
+                in: &context,
+                count: count,
+                sampleOffset: sampleOffset,
+                startX: startX,
+                pitch: pitch,
+                midY: midY,
+                maxHalfH: maxHalfH,
+                strokeWidth: strokeWidth
+            )
+
+        case .transcribing:
+            let cycle = CGFloat((sweepElapsed * 0.65).truncatingRemainder(dividingBy: 1.3))
+            let sweepCenter = (cycle - 0.15) * size.width
+            let sweepSigma = max(18, size.width * 0.18)
+            let style = StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
+
+            for i in 0..<count {
+                let x = startX + CGFloat(i) * pitch
+                let edge = Self.edgeTaper(index: i, count: count)
+                let shape = Self.settledLevel(
+                    index: i,
+                    sampleOffset: sampleOffset,
+                    levels: levels,
+                    hasRecordedSignal: hasRecordedSignal
+                )
+                let amplitude = max(strokeWidth / 2, shape * edge * maxHalfH)
+                let dist = (x - sweepCenter) / sweepSigma
+                let glow = Double(0.22 + 0.74 * exp(-(dist * dist)))
+
+                var path = Path()
+                path.move(to: CGPoint(x: x, y: midY - amplitude))
+                path.addLine(to: CGPoint(x: x, y: midY + amplitude))
+                context.stroke(path, with: .color(ConsolePalette.waveformInk.opacity(glow)), style: style)
+            }
+
+        case .inserted:
+            let style = StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
+            let shading = GraphicsContext.Shading.color(ConsolePalette.waveformInk.opacity(0.40))
+
+            for i in 0..<count {
+                let x = startX + CGFloat(i) * pitch
+                let edge = Self.edgeTaper(index: i, count: count)
+                let shape = Self.settledLevel(
+                    index: i,
+                    sampleOffset: sampleOffset,
+                    levels: levels,
+                    hasRecordedSignal: hasRecordedSignal
+                )
+                let amplitude = max(strokeWidth / 2, shape * edge * maxHalfH)
+
+                var path = Path()
+                path.move(to: CGPoint(x: x, y: midY - amplitude))
+                path.addLine(to: CGPoint(x: x, y: midY + amplitude))
+                context.stroke(path, with: shading, style: style)
+            }
+
+        case .failed, .blocked:
+            break
         }
     }
 
-    static let shadow = Color(UIColor {
-        $0.userInterfaceStyle == .dark ? .black.withAlphaComponent(0.35) : UIColor(white: 0.53, alpha: 1)
-    })
+    private func drawDots(
+        in context: inout GraphicsContext,
+        count: Int,
+        startX: CGFloat,
+        pitch: CGFloat,
+        midY: CGFloat,
+        diameter: CGFloat
+    ) {
+        let radius = diameter / 2
+        let shading = GraphicsContext.Shading.color(ConsolePalette.waveformInk.opacity(0.28))
+        for i in 0..<count {
+            let x = startX + CGFloat(i) * pitch
+            let rect = CGRect(x: x - radius, y: midY - radius, width: diameter, height: diameter)
+            context.fill(Path(ellipseIn: rect), with: shading)
+        }
+    }
+
+    private func drawLiveVoice(
+        in context: inout GraphicsContext,
+        count: Int,
+        sampleOffset: Int,
+        startX: CGFloat,
+        pitch: CGFloat,
+        midY: CGFloat,
+        maxHalfH: CGFloat,
+        strokeWidth: CGFloat
+    ) {
+        let style = StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
+        for i in 0..<count {
+            let raw = max(0, min(1, CGFloat(levels[sampleOffset + i])))
+            let edge = Self.edgeTaper(index: i, count: count)
+            let amplitude = max(strokeWidth / 2, (0.08 + 0.92 * raw) * edge * maxHalfH)
+            let alpha = raw > 0.02 ? Double(0.55 + 0.45 * raw) : 0.38
+
+            let x = startX + CGFloat(i) * pitch
+            var path = Path()
+            path.move(to: CGPoint(x: x, y: midY - amplitude))
+            path.addLine(to: CGPoint(x: x, y: midY + amplitude))
+            context.stroke(path, with: .color(EmberTheme.live.opacity(alpha)), style: style)
+        }
+    }
+
+    private static func settledLevel(
+        index i: Int,
+        sampleOffset: Int,
+        levels: [Float],
+        hasRecordedSignal: Bool
+    ) -> CGFloat {
+        if hasRecordedSignal {
+            let raw = max(0, min(1, CGFloat(levels[sampleOffset + i])))
+            return 0.12 + 0.78 * raw
+        }
+        return calmEnvelope(index: i) * 0.85
+    }
+
+    private static func edgeTaper(index i: Int, count: Int) -> CGFloat {
+        let ratio = (Double(i) + 0.5) / Double(max(1, count))
+        return CGFloat(pow(sin(.pi * ratio), 0.6))
+    }
+
+    private static func calmEnvelope(index i: Int) -> CGFloat {
+        let a = 0.5 + 0.5 * sin(Double(i) * 0.42 + 1.1)
+        let b = 0.5 + 0.5 * sin(Double(i) * 0.19 + 0.4)
+        return CGFloat(0.24 + 0.66 * (0.6 * a + 0.4 * b))
+    }
 }
 
-private extension View {
-    func key(_ style: KeyStyle) -> some View {
-        frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(style.fill, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .shadow(color: KeyStyle.shadow, radius: 0, y: 1)
+// MARK: - Error Retry Pill
+
+private struct RetryPill: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 11.5, weight: .bold))
+                Text(KeyboardStrings.retry)
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 31)
+        }
+        .buttonStyle(RetryPillButtonStyle())
+    }
+}
+
+private struct RetryPillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(ConsolePalette.prominentPillInk)
+            .background(
+                ConsolePalette.prominentPillFill(pressed: configuration.isPressed),
+                in: Capsule()
+            )
+            .frame(minHeight: 36)
             .contentShape(Rectangle())
     }
 }
 
+// MARK: - Palette & System Keys
+
+private enum ConsolePalette {
+    static let surfaceFill = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 17.0 / 255.0, green: 15.0 / 255.0, blue: 14.0 / 255.0, alpha: 1)
+            : .white
+    })
+
+    static let surfaceBorder = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(white: 1, alpha: 0.10)
+            : UIColor(white: 0, alpha: 0.08)
+    })
+
+    static let discBorder = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(white: 1, alpha: 0.14)
+            : UIColor(white: 0, alpha: 0.10)
+    })
+
+    static let surfaceShadow = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? .clear
+            : .black.withAlphaComponent(0.10)
+    })
+
+    static let waveformInk = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 243.0 / 255.0, green: 239.0 / 255.0, blue: 234.0 / 255.0, alpha: 1)
+            : UIColor(red: 24.0 / 255.0, green: 22.0 / 255.0, blue: 21.0 / 255.0, alpha: 1)
+    })
+
+    static let prominentPillInk = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 16.0 / 255.0, green: 14.0 / 255.0, blue: 13.0 / 255.0, alpha: 1)
+            : .white
+    })
+
+    static let disabledKeyInk = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(white: 1, alpha: 0.27)
+            : UIColor(white: 0, alpha: 0.27)
+    })
+
+    static func prominentPillFill(pressed: Bool) -> Color {
+        Color(UIColor { traits in
+            if traits.userInterfaceStyle == .dark {
+                return UIColor(
+                    red: 243.0 / 255.0,
+                    green: 239.0 / 255.0,
+                    blue: 234.0 / 255.0,
+                    alpha: pressed ? 0.82 : 1.0
+                )
+            }
+            return UIColor(
+                red: 24.0 / 255.0,
+                green: 22.0 / 255.0,
+                blue: 21.0 / 255.0,
+                alpha: pressed ? 0.78 : 1.0
+            )
+        })
+    }
+}
+
+private enum KeyStyle {
+    case letter
+    case function
+
+    func fill(pressed: Bool, disabled: Bool) -> Color {
+        switch self {
+        case .letter:
+            return Color(UIColor { traits in
+                if traits.userInterfaceStyle == .dark {
+                    if disabled { return UIColor(white: 0.215, alpha: 1) }
+                    return UIColor(white: pressed ? 0.50 : 0.36, alpha: 1)
+                }
+                if disabled { return UIColor(red: 0.885, green: 0.895, blue: 0.91, alpha: 1) }
+                return pressed ? UIColor(white: 0.88, alpha: 1) : .white
+            })
+
+        case .function:
+            return Color(UIColor { traits in
+                if traits.userInterfaceStyle == .dark {
+                    if disabled { return UIColor(white: 0.195, alpha: 1) }
+                    return UIColor(white: pressed ? 0.36 : 0.24, alpha: 1)
+                }
+                if disabled { return UIColor(red: 0.75, green: 0.77, blue: 0.80, alpha: 1) }
+                return pressed
+                    ? .white
+                    : UIColor(red: 0.68, green: 0.70, blue: 0.74, alpha: 1)
+            })
+        }
+    }
+
+    static let shadow = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? .black.withAlphaComponent(0.32)
+            : .black.withAlphaComponent(0.22)
+    })
+}
+
 private struct KeyButton<Label: View>: View {
     let kind: KeyStyle
+    let isDisabled: Bool
     let action: () -> Void
     @ViewBuilder let label: () -> Label
 
     var body: some View {
         Button(action: action) {
             label()
-                .font(.system(size: 17))
-                .foregroundStyle(.primary)
-                .key(kind)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KeyCapButtonStyle(kind: kind, isDisabled: isDisabled))
+        .disabled(isDisabled)
     }
 }
 
-/// Deletes once on touch and repeats while held, like the system delete key.
+private struct KeyCapButtonStyle: ButtonStyle {
+    let kind: KeyStyle
+    let isDisabled: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed && !isDisabled
+        return configuration.label
+            .font(.system(size: 16.5, weight: .regular))
+            .foregroundStyle(isDisabled ? ConsolePalette.disabledKeyInk : Color(uiColor: .label))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                kind.fill(pressed: pressed, disabled: isDisabled),
+                in: RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+            )
+            .shadow(color: isDisabled ? .clear : KeyStyle.shadow, radius: 0, y: 1)
+            .contentShape(Rectangle())
+    }
+}
+
+/// Deletes once on touch-down and repeats while held; @GestureState guarantees cleanup if iOS cancels the touch.
 private struct DeleteKey: View {
+    let isDisabled: Bool
     let deleteBackward: () -> Void
+    @GestureState private var isPressing = false
     @State private var repeatTask: Task<Void, Never>?
 
     var body: some View {
-        Image(systemName: repeatTask == nil ? "delete.left" : "delete.left.fill")
-            .font(.system(size: 17))
-            .key(.function)
+        let activePress = isPressing && !isDisabled
+        Image(systemName: activePress ? "delete.left.fill" : "delete.left")
+            .font(.system(size: 17.5, weight: .regular))
+            .foregroundStyle(isDisabled ? ConsolePalette.disabledKeyInk : Color(uiColor: .label))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                KeyStyle.function.fill(pressed: activePress, disabled: isDisabled),
+                in: RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+            )
+            .shadow(color: isDisabled ? .clear : KeyStyle.shadow, radius: 0, y: 1)
+            .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        guard repeatTask == nil else { return }
-                        deleteBackward()
-                        repeatTask = Task {
-                            try? await Task.sleep(for: .milliseconds(450))
-                            while !Task.isCancelled {
-                                deleteBackward()
-                                try? await Task.sleep(for: .milliseconds(90))
-                            }
-                        }
-                    }
-                    .onEnded { _ in
-                        repeatTask?.cancel()
-                        repeatTask = nil
+                    .updating($isPressing) { _, state, _ in
+                        state = true
                     }
             )
+            .allowsHitTesting(!isDisabled)
+            .onChange(of: isPressing) { _, pressing in
+                if pressing && !isDisabled {
+                    startRepeating()
+                } else {
+                    stopRepeating()
+                }
+            }
+            .onChange(of: isDisabled) { _, disabled in
+                if disabled {
+                    stopRepeating()
+                }
+            }
+            .onDisappear {
+                stopRepeating()
+            }
+            .disabled(isDisabled)
             .accessibilityLabel("Delete")
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { deleteBackward() }
+            .accessibilityAction {
+                guard !isDisabled else { return }
+                deleteBackward()
+            }
+    }
+
+    private func startRepeating() {
+        stopRepeating()
+        deleteBackward()
+        repeatTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(420))
+            while !Task.isCancelled {
+                deleteBackward()
+                try? await Task.sleep(for: .milliseconds(85))
+            }
+        }
+    }
+
+    private func stopRepeating() {
+        repeatTask?.cancel()
+        repeatTask = nil
     }
 }
