@@ -18,25 +18,29 @@ struct SessionDetailView: View {
             if let session {
                 List {
                     // The transcript is the page, not a card: it sits at the
-                    // screen margin so a long one keeps its full line length.
+                    // screen margin so a long one keeps its full line length,
+                    // placed in a section header so iOS 26/27 insetGrouped
+                    // corner masks don't clip the first letters.
                     Section {
+                    } header: {
                         VStack(alignment: .leading, spacing: 10) {
                             if session.transcript.isEmpty {
                                 Text(emptyTranscriptText(for: session))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color(uiColor: .secondaryLabel))
                             } else {
                                 Text(model.text(of: session))
                                     .font(.system(size: 18))
                                     .lineSpacing(4)
+                                    .foregroundStyle(Color(uiColor: .label))
                                     .textSelection(.enabled)
                             }
                             Text("\(SessionDateFormatting.relativeTimestamp(for: session.createdAt)) · \(session.duration.formattedDuration)")
                                 .font(.footnote)
                                 .monospacedDigit()
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color(uiColor: .secondaryLabel))
                         }
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
+                        .textCase(nil)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
                     }
 
                     if !session.transcript.isEmpty || session.originalTranscript != nil {
