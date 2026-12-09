@@ -86,7 +86,7 @@ struct KeyboardView: View {
     }
 
     private var globeKey: some View {
-        KeyButton(kind: .function, isDisabled: false, action: keys.nextKeyboard) {
+        KeyButton(kind: .function, action: keys.nextKeyboard) {
             Image(systemName: "globe")
                 .font(.system(size: 17, weight: .regular))
         }
@@ -94,7 +94,7 @@ struct KeyboardView: View {
     }
 
     private var spaceKey: some View {
-        KeyButton(kind: .letter, isDisabled: isEditingDisabled) {
+        KeyButton(kind: .letter) {
             editedSinceInsert = true
             keys.insert(" ")
         } label: {
@@ -103,7 +103,7 @@ struct KeyboardView: View {
     }
 
     private var returnKey: some View {
-        KeyButton(kind: .function, isDisabled: isEditingDisabled) {
+        KeyButton(kind: .function) {
             editedSinceInsert = true
             keys.insert("\n")
         } label: {
@@ -112,7 +112,7 @@ struct KeyboardView: View {
     }
 
     private var deleteKey: some View {
-        DeleteKey(isDisabled: isEditingDisabled) {
+        DeleteKey {
             editedSinceInsert = true
             keys.deleteBackward()
         }
@@ -302,10 +302,6 @@ struct KeyboardView: View {
         case .ready, .inserted, .failed, .blocked:
             return false
         }
-    }
-
-    private var isEditingDisabled: Bool {
-        isActiveCapture
     }
 
     private var isRecordingOrStarting: Bool {
@@ -841,9 +837,10 @@ private enum KeyStyle {
     })
 }
 
+/// The plain keys work in every state, also while a take records or
+/// transcribes: the transcript goes in wherever the cursor is when it's ready.
 private struct KeyButton<Label: View>: View {
     let kind: KeyStyle
-    let isDisabled: Bool
     let action: () -> Void
     @ViewBuilder let label: () -> Label
 
@@ -851,48 +848,43 @@ private struct KeyButton<Label: View>: View {
         Button(action: action) {
             label()
         }
-        .buttonStyle(KeyCapButtonStyle(kind: kind, isDisabled: isDisabled))
-        .disabled(isDisabled)
+        .buttonStyle(KeyCapButtonStyle(kind: kind))
     }
 }
 
 private struct KeyCapButtonStyle: ButtonStyle {
     let kind: KeyStyle
-    let isDisabled: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        let pressed = configuration.isPressed && !isDisabled
-        return configuration.label
+        configuration.label
             .font(.system(size: 16.5, weight: .regular))
-            .foregroundStyle(isDisabled ? ConsolePalette.disabledKeyInk : Color(uiColor: .label))
+            .foregroundStyle(Color(uiColor: .label))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
-                kind.fill(pressed: pressed, disabled: isDisabled),
+                kind.fill(pressed: configuration.isPressed, disabled: false),
                 in: RoundedRectangle(cornerRadius: 8.5, style: .continuous)
             )
-            .shadow(color: isDisabled ? .clear : KeyStyle.shadow, radius: 0, y: 1)
+            .shadow(color: KeyStyle.shadow, radius: 0, y: 1)
             .contentShape(Rectangle())
     }
 }
 
 /// Deletes once on touch-down and repeats while held; @GestureState guarantees cleanup if iOS cancels the touch.
 private struct DeleteKey: View {
-    let isDisabled: Bool
     let deleteBackward: () -> Void
     @GestureState private var isPressing = false
     @State private var repeatTask: Task<Void, Never>?
 
     var body: some View {
-        let activePress = isPressing && !isDisabled
-        Image(systemName: activePress ? "delete.left.fill" : "delete.left")
+        Image(systemName: isPressing ? "delete.left.fill" : "delete.left")
             .font(.system(size: 17.5, weight: .regular))
-            .foregroundStyle(isDisabled ? ConsolePalette.disabledKeyInk : Color(uiColor: .label))
+            .foregroundStyle(Color(uiColor: .label))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
-                KeyStyle.function.fill(pressed: activePress, disabled: isDisabled),
+                KeyStyle.function.fill(pressed: isPressing, disabled: false),
                 in: RoundedRectangle(cornerRadius: 8.5, style: .continuous)
             )
-            .shadow(color: isDisabled ? .clear : KeyStyle.shadow, radius: 0, y: 1)
+            .shadow(color: KeyStyle.shadow, radius: 0, y: 1)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -900,27 +892,19 @@ private struct DeleteKey: View {
                         state = true
                     }
             )
-            .allowsHitTesting(!isDisabled)
             .onChange(of: isPressing) { _, pressing in
-                if pressing && !isDisabled {
+                if pressing {
                     startRepeating()
                 } else {
-                    stopRepeating()
-                }
-            }
-            .onChange(of: isDisabled) { _, disabled in
-                if disabled {
                     stopRepeating()
                 }
             }
             .onDisappear {
                 stopRepeating()
             }
-            .disabled(isDisabled)
             .accessibilityLabel("Delete")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction {
-                guard !isDisabled else { return }
                 deleteBackward()
             }
     }
