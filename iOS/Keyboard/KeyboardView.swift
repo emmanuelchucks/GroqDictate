@@ -9,9 +9,10 @@ struct KeyboardKeys {
     let deleteBackward: () -> Void
 }
 
-/// A readout card (timer, waveform, status) beside a thumb column of delete,
-/// the record disc and return. Cancel and Undo share one key, the keyboard's
-/// Esc. Every key keeps its place in every state, so nothing moves.
+/// The app's recorder dock as a card (timer, waveform and status beside the
+/// record disc, with Cancel, Undo or Retry at the end of the status line) over
+/// one bar of keys: delete, space, return. Delete sits at the far left, away
+/// from return. Every key keeps its place in every state, so nothing moves.
 struct KeyboardView: View {
     static let height: CGFloat = 226
 
@@ -24,9 +25,9 @@ struct KeyboardView: View {
     @State private var editedSinceInsert = false
 
     var body: some View {
-        HStack(spacing: Metrics.columnSpacing) {
-            leftColumn
-            rightThumbColumn
+        VStack(spacing: Metrics.rowSpacing) {
+            panel
+            keyBar
         }
         .padding(.horizontal, Metrics.outerHorizontal)
         .padding(.top, Metrics.outerTop)
@@ -54,29 +55,94 @@ struct KeyboardView: View {
         }
     }
 
-    // MARK: - Left Column (Readout + Fixed Bottom Row)
+    // MARK: - Panel and key bar
 
-    private var leftColumn: some View {
-        VStack(spacing: Metrics.rowSpacing) {
-            readoutCard
-            bottomLeftKeyRow
+    private var panel: some View {
+        HStack(spacing: 10) {
+            readoutContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            recordDisc
+                .frame(width: Metrics.rightColumnWidth)
+                .frame(maxHeight: .infinity)
         }
+        .padding(.leading, 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .modifier(CardSurface())
     }
 
-    private var readoutCard: some View {
-        readoutContent
-            .padding(.horizontal, 18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                ConsolePalette.surfaceFill,
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(ConsolePalette.surfaceBorder, lineWidth: 1)
+    private var keyBar: some View {
+        HStack(spacing: Metrics.keySpacing) {
+            if keys.showsGlobe {
+                globeKey
+                    .frame(width: Metrics.globeKeyWidth)
             }
-            .shadow(color: ConsolePalette.surfaceShadow, radius: 0, y: 1)
+            deleteKey
+                .frame(width: Metrics.rightColumnWidth)
+            spaceKey
+            returnKey
+                .frame(width: Metrics.rightColumnWidth)
+        }
+        .frame(height: Metrics.keyHeight)
+    }
+
+    private var globeKey: some View {
+        KeyButton(kind: .function, isDisabled: false, action: keys.nextKeyboard) {
+            Image(systemName: "globe")
+                .font(.system(size: 17, weight: .regular))
+        }
+        .accessibilityLabel("Next keyboard")
+    }
+
+    private var spaceKey: some View {
+        KeyButton(kind: .letter, isDisabled: isEditingDisabled) {
+            editedSinceInsert = true
+            keys.insert(" ")
+        } label: {
+            Text("space")
+        }
+    }
+
+    private var returnKey: some View {
+        KeyButton(kind: .function, isDisabled: isEditingDisabled) {
+            editedSinceInsert = true
+            keys.insert("\n")
+        } label: {
+            Text("return")
+        }
+    }
+
+    private var deleteKey: some View {
+        DeleteKey(isDisabled: isEditingDisabled) {
+            editedSinceInsert = true
+            keys.deleteBackward()
+        }
+    }
+
+    /// The status line's one action slot, as in the app's dock: Cancel while
+    /// capturing, Undo after an insert, Retry for a failed take.
+    @ViewBuilder private var statusAction: some View {
+        if case .failed = dictation.phase {
+            if dictation.canRetry {
+                RetryPill(action: dictation.retry)
+            }
+        } else if isActiveCapture {
+            SlotPill(
+                title: IOSAppStrings.Recording.cancel, systemImage: "xmark",
+                prominent: false, isDisabled: dictation.phase == .starting
+            ) {
+                dictation.cancel()
+            }
+            .accessibilityLabel("Cancel dictation")
+        } else if canShowUndo {
+            SlotPill(
+                title: IOSAppStrings.Recording.undo, systemImage: "arrow.uturn.backward",
+                prominent: true, isDisabled: false
+            ) {
+                editedSinceInsert = true
+                dictation.undoLastInsert()
+            }
+            .accessibilityLabel("Undo last dictation")
+        }
     }
 
     @ViewBuilder
@@ -107,9 +173,13 @@ struct KeyboardView: View {
             Spacer(minLength: 0)
 
             // Tall enough for Retry at its end, so a failed take keeps the same layout.
-            statusCaption
-                .lineLimit(1)
-                .frame(height: 36, alignment: .leading)
+            HStack(spacing: 8) {
+                statusCaption
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                statusAction
+            }
+            .frame(height: 36)
         }
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -181,22 +251,15 @@ struct KeyboardView: View {
 
         case .failed(let message):
             // The reason, then what to do about it, on one line, as in the app's dock.
-            HStack(spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(EmberTheme.need)
-                    Text(message)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(Color(uiColor: .label))
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.85)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if dictation.canRetry {
-                    RetryPill(action: dictation.retry)
-                }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(EmberTheme.need)
+                Text(message)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(Color(uiColor: .label))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
             }
 
         case .blocked:
@@ -218,78 +281,6 @@ struct KeyboardView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-    }
-
-    private var bottomLeftKeyRow: some View {
-        HStack(spacing: Metrics.keySpacing) {
-            if keys.showsGlobe {
-                KeyButton(kind: .function, isDisabled: false, action: keys.nextKeyboard) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 17, weight: .regular))
-                }
-                .frame(width: Metrics.globeKeyWidth)
-                .accessibilityLabel("Next keyboard")
-            }
-
-            takeBackKey
-                .frame(width: Metrics.takeBackKeyWidth)
-
-            KeyButton(kind: .letter, isDisabled: isEditingDisabled) {
-                editedSinceInsert = true
-                keys.insert(" ")
-            } label: {
-                Text("space")
-            }
-        }
-        .frame(height: Metrics.keyHeight)
-    }
-
-    private var takeBackKey: some View {
-        let showingCancel = isActiveCapture
-        return KeyButton(
-            kind: .function,
-            isDisabled: showingCancel ? dictation.phase == .starting : !canShowUndo
-        ) {
-            if showingCancel {
-                dictation.cancel()
-            } else {
-                editedSinceInsert = true
-                dictation.undoLastInsert()
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: showingCancel ? "xmark" : "arrow.uturn.backward")
-                    .font(.system(size: 12, weight: .bold))
-                Text(showingCancel ? IOSAppStrings.Recording.cancel : IOSAppStrings.Recording.undo)
-                    .font(.system(size: 15, weight: .medium))
-                    .lineLimit(1)
-            }
-        }
-        .accessibilityLabel(showingCancel ? "Cancel dictation" : "Undo last dictation")
-    }
-
-    // MARK: - Right Thumb Column (Delete / Record Disc / Return)
-
-    private var rightThumbColumn: some View {
-        VStack(spacing: Metrics.rowSpacing) {
-            DeleteKey(isDisabled: isEditingDisabled) {
-                editedSinceInsert = true
-                keys.deleteBackward()
-            }
-            .frame(height: Metrics.keyHeight)
-
-            recordDisc
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            KeyButton(kind: .function, isDisabled: isEditingDisabled) {
-                editedSinceInsert = true
-                keys.insert("\n")
-            } label: {
-                Text("return")
-            }
-            .frame(height: Metrics.keyHeight)
-        }
-        .frame(width: Metrics.rightColumnWidth)
     }
 
     private var recordDisc: some View {
@@ -352,12 +343,10 @@ private enum Metrics {
     static let outerHorizontal: CGFloat = 6
     static let outerTop: CGFloat = 6
     static let outerBottom: CGFloat = 4
-    static let columnSpacing: CGFloat = 8
     static let rowSpacing: CGFloat = 8
     static let keySpacing: CGFloat = 6
     static let keyHeight: CGFloat = 42
     static let globeKeyWidth: CGFloat = 42
-    static let takeBackKeyWidth: CGFloat = 92
     static let rightColumnWidth: CGFloat = 102
     static let discDiameter: CGFloat = 88
     static let haloBaseDiameter: CGFloat = 98
@@ -427,10 +416,8 @@ private struct RecordDiscFace: View {
                 DiscHairlines(color: EmberTheme.live)
             }
         }
-        // Matches rightColumnWidth so the live halo never clips or shifts neighbors;
-        // +0.5 pt balances the 1 pt bottom shadow of DeleteKey above it.
+        // Matches rightColumnWidth so the live halo never clips or shifts neighbors.
         .frame(width: Metrics.rightColumnWidth, height: Metrics.rightColumnWidth)
-        .offset(y: 0.5)
         .contentShape(Circle())
     }
 }
@@ -686,6 +673,69 @@ private struct RetryPillButtonStyle: ButtonStyle {
             )
             .frame(minHeight: 36)
             .contentShape(Rectangle())
+    }
+}
+
+/// The status line's quiet (Cancel) or prominent (Undo) pill, the same size as Retry.
+private struct SlotPill: View {
+    let title: String
+    let systemImage: String
+    let prominent: Bool
+    let isDisabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11.5, weight: .bold))
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 31)
+        }
+        .buttonStyle(SlotPillButtonStyle(prominent: prominent, isDisabled: isDisabled))
+        .disabled(isDisabled)
+    }
+}
+
+private struct SlotPillButtonStyle: ButtonStyle {
+    let prominent: Bool
+    let isDisabled: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Group {
+            if prominent {
+                configuration.label
+                    .foregroundStyle(ConsolePalette.prominentPillInk)
+                    .background(ConsolePalette.prominentPillFill(pressed: configuration.isPressed), in: Capsule())
+            } else {
+                configuration.label
+                    .foregroundStyle(isDisabled ? ConsolePalette.disabledKeyInk : Color(uiColor: .label))
+                    .background(
+                        KeyStyle.function.fill(pressed: configuration.isPressed && !isDisabled, disabled: isDisabled),
+                        in: Capsule()
+                    )
+            }
+        }
+        .frame(minHeight: 36)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct CardSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .background(
+                ConsolePalette.surfaceFill,
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(ConsolePalette.surfaceBorder, lineWidth: 1)
+            }
+            .shadow(color: ConsolePalette.surfaceShadow, radius: 0, y: 1)
     }
 }
 
