@@ -1,4 +1,5 @@
 import GroqDictateCore
+import UIKit
 import XCTest
 @testable import GroqDictateIOS
 
@@ -147,5 +148,58 @@ final class RecordingLifecycleAndPromptTests: XCTestCase {
         XCTAssertLessThanOrEqual(prompt.count, TranscriptionPrompt.previousTextCharacters)
         XCTAssertTrue(prompt.hasSuffix("word200"))
         XCTAssertTrue(prompt.hasPrefix("word"), "the tail starts at a word boundary")
+    }
+
+    func testDisplayStateFollowsLiveLifecycleBeforeDiskWriteCompletes() {
+        var live = RecordingSession()
+        live.state = .recording
+        var settled = RecordingSession()
+        settled.state = .complete
+
+        XCTAssertEqual(
+            GroqDictateAppModel.displayState(for: live, currentSessionID: live.id, lifecycle: .stopping),
+            .processing
+        )
+        XCTAssertEqual(
+            GroqDictateAppModel.displayState(for: live, currentSessionID: live.id, lifecycle: .interrupted),
+            .interrupted
+        )
+
+        live.state = .interrupted
+        XCTAssertEqual(
+            GroqDictateAppModel.displayState(for: live, currentSessionID: live.id, lifecycle: .stopping),
+            .processing
+        )
+
+        XCTAssertEqual(
+            GroqDictateAppModel.displayState(for: settled, currentSessionID: live.id, lifecycle: .stopping),
+            .complete
+        )
+    }
+
+    @MainActor
+    func testClipboardStateTracksTranscriptAndOriginalAndClearsOnExternalCopy() {
+        let model = GroqDictateAppModel.shared
+        var session = RecordingSession()
+        session.state = .complete
+        session.transcript = "Clean transcript"
+        var segment = RecordingSession.Segment.firstOfTake(in: session)
+        segment.state = .complete
+        segment.transcript = "Clean transcript"
+        segment.rawTranscript = "Thank you. Clean transcript"
+        session.segments = [segment]
+
+        model.copyTranscript(session)
+        XCTAssertTrue(model.isOnClipboard(session.id))
+        XCTAssertFalse(model.isOriginalOnClipboard(session.id))
+
+        model.copyOriginalTranscript(session)
+        XCTAssertFalse(model.isOnClipboard(session.id))
+        XCTAssertTrue(model.isOriginalOnClipboard(session.id))
+
+        UIPasteboard.general.string = "Something copied elsewhere"
+        model.refreshClipboardState()
+        XCTAssertFalse(model.isOnClipboard(session.id))
+        XCTAssertFalse(model.isOriginalOnClipboard(session.id))
     }
 }

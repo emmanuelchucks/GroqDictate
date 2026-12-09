@@ -6,8 +6,6 @@ struct SessionDetailView: View {
     @State private var audioURLs: [String: URL] = [:]
     @State private var audioSizes: [String: Int64] = [:]
     @State private var loadedAudio = false
-    @State private var copiedTranscript = false
-    @State private var copiedOriginal = false
     @State private var confirmingDelete = false
     @Environment(\.dismiss) private var dismiss
 
@@ -46,33 +44,25 @@ struct SessionDetailView: View {
                     if !session.transcript.isEmpty || session.originalTranscript != nil {
                         Section {
                             if !session.transcript.isEmpty {
+                                let onClipboard = model.isOnClipboard(session.id)
                                 Button {
                                     model.copyTranscript(session)
-                                    copiedTranscript = true
-                                    Task {
-                                        try? await Task.sleep(for: .seconds(1.5))
-                                        copiedTranscript = false
-                                    }
                                 } label: {
                                     Label(
-                                        copiedTranscript ? "Copied" : "Copy transcript",
-                                        systemImage: copiedTranscript ? "checkmark" : "doc.on.doc"
+                                        onClipboard ? "On clipboard" : "Copy transcript",
+                                        systemImage: onClipboard ? "checkmark" : "doc.on.doc"
                                     )
                                     .fontWeight(.semibold)
                                 }
                             }
                             if session.originalTranscript != nil {
+                                let originalOnClipboard = model.isOriginalOnClipboard(session.id)
                                 Button {
                                     model.copyOriginalTranscript(session)
-                                    copiedOriginal = true
-                                    Task {
-                                        try? await Task.sleep(for: .seconds(1.5))
-                                        copiedOriginal = false
-                                    }
                                 } label: {
                                     Label(
-                                        copiedOriginal ? "Copied" : "Copy original",
-                                        systemImage: copiedOriginal ? "checkmark" : "text.badge.plus"
+                                        originalOnClipboard ? "Original on clipboard" : "Copy original",
+                                        systemImage: originalOnClipboard ? "checkmark" : "text.badge.plus"
                                     )
                                 }
                             }

@@ -1,5 +1,6 @@
 import GroqDictateCore
 import SwiftUI
+import UIKit
 
 /// Everything the recorder dock shows. `ContentView` derives it from the model.
 enum DockState: Equatable {
@@ -68,6 +69,7 @@ struct RecorderDock: View {
     /// oldest first. Updated only while recording and the app is on screen; kept after Stop.
     @ObservedObject var levels: RecorderLevels
     let actions: DockActions
+    @State private var horizontalMargin: CGFloat = DockMetrics.horizontalMargin()
 
     var body: some View {
         let reading = DockReading(state)
@@ -91,14 +93,17 @@ struct RecorderDock: View {
 
             discButton(reading)
         }
-        .padding(.leading, DockMetrics.leading)
-        .padding(.trailing, DockMetrics.trailing)
+        .padding(.leading, horizontalMargin)
+        // Puts the disc's right edge on the list's trailing margin while keeping
+        // the halo's outer reach inside the margin.
+        .padding(.trailing, max(0, horizontalMargin - DockMetrics.discHaloInset))
         .padding(.top, DockMetrics.top)
         .padding(.bottom, DockMetrics.bottom)
         .frame(maxWidth: .infinity)
         // The rows have fixed heights, so very large text sizes stop growing here.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .background(Color(uiColor: .systemBackground))
+        .background(SystemMarginReader { horizontalMargin = $0 })
         .overlay(alignment: .top) { Divider() }
     }
 
@@ -185,10 +190,6 @@ struct RecorderDock: View {
 // MARK: - Metrics
 
 private enum DockMetrics {
-    /// The list's own leading margin, so the readout lines up with the transcripts above it.
-    static let leading: CGFloat = 20
-    /// Puts the disc's right edge on the list's trailing margin.
-    static let trailing: CGFloat = 13
     static let top: CGFloat = 12
     static let bottom: CGFloat = 8
     static let columnGap: CGFloat = 16
@@ -203,9 +204,71 @@ private enum DockMetrics {
     static let discColumn: CGFloat = 102
     static let discDiameter: CGFloat = 88
     static let haloDiameter: CGFloat = 98
+    static let discHaloInset: CGFloat = (discColumn - discDiameter) / 2
 
     static let timerFont = Font.system(size: 34, weight: .semibold)
     static let inertOpacity: Double = 0.45
+
+    /// Matches `List(.plain)`'s system layout margin (16 pt on standard/Pro
+    /// widths, 20 pt on wider widths such as iPhone XR and Pro Max).
+    @MainActor
+    static func horizontalMargin(in window: UIWindow? = nil) -> CGFloat {
+        if let margin = window?.rootViewController?.systemMinimumLayoutMargins.leading, margin > 0 {
+            return margin
+        }
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first
+        if let margin = scene?.keyWindow?.rootViewController?.systemMinimumLayoutMargins.leading, margin > 0 {
+            return margin
+        }
+        let width = scene?.screen.bounds.width ?? 0
+        return width >= 414 ? 20 : 16
+    }
+}
+
+/// Keeps the dock's horizontal margin synced with UIKit's `systemMinimumLayoutMargins`
+/// across device widths and orientation changes.
+private struct SystemMarginReader: UIViewRepresentable {
+    let onChange: (CGFloat) -> Void
+
+    func makeUIView(context: Context) -> MarginView {
+        let view = MarginView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.onChange = onChange
+        return view
+    }
+
+    func updateUIView(_ uiView: MarginView, context: Context) {
+        uiView.onChange = onChange
+        uiView.reportMargin()
+    }
+
+    final class MarginView: UIView {
+        var onChange: ((CGFloat) -> Void)?
+        private var lastReported: CGFloat?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            reportMargin()
+        }
+
+        override func layoutMarginsDidChange() {
+            super.layoutMarginsDidChange()
+            reportMargin()
+        }
+
+        func reportMargin() {
+            guard let window else { return }
+            let margin = DockMetrics.horizontalMargin(in: window)
+            guard margin != lastReported else { return }
+            lastReported = margin
+            DispatchQueue.main.async { [weak self] in
+                self?.onChange?(margin)
+            }
+        }
+    }
 }
 
 // MARK: - What each state shows

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var model: GroqDictateAppModel
+    @State private var selectedSessionID: UUID?
     @State private var showingSettings = false
     @State private var sessionToDelete: RecordingSession?
 
@@ -10,15 +11,25 @@ struct ContentView: View {
         NavigationStack {
             List {
                 ForEach(model.listedSessions) { session in
-                    NavigationLink {
-                        SessionDetailView(sessionID: session.id, model: model)
+                    let state = model.displayState(for: session)
+                    let liveClock = session.id == model.currentSessionID && (state == .recording || state == .interrupted)
+                        ? model.clock
+                        : nil
+                    // Button + navigationDestination instead of NavigationLink:
+                    // hides disclosure chevrons on iOS 17/18 too (navigationLinkIndicatorVisibility
+                    // is a no-op before iOS 26) while keeping native tap highlight and swipe actions.
+                    Button {
+                        selectedSessionID = session.id
                     } label: {
                         SessionRow(
                             session: session,
+                            state: state,
                             text: model.text(of: session),
-                            liveClock: session.id == model.currentSessionID ? model.clock : nil,
+                            liveClock: liveClock,
                             isOnClipboard: model.isOnClipboard(session.id)
                         )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     .swipeActions {
                         if model.canDelete(session) {
@@ -28,10 +39,13 @@ struct ContentView: View {
                         }
                     }
                 }
-                .listSectionSeparator(.hidden, edges: .top)
+                .listSectionSeparator(.hidden)
             }
             .listStyle(.plain)
             .scrollIndicators(.hidden)
+            .navigationDestination(item: $selectedSessionID) { sessionID in
+                SessionDetailView(sessionID: sessionID, model: model)
+            }
             // The recorder sits at the bottom, under the thumb.
             .safeAreaInset(edge: .bottom, spacing: 0) { RecorderDockHost(model: model, clock: model.clock) }
             .navigationTitle("GroqDictate")
@@ -131,6 +145,7 @@ private struct RecorderDockHost: View {
 
 private struct SessionRow: View {
     let session: RecordingSession
+    let state: RecordingSession.State
     let text: String
     /// The recording clock, for the row of the recording in progress.
     let liveClock: RecorderClock?
@@ -139,7 +154,7 @@ private struct SessionRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                switch session.state {
+                switch state {
                 case .interrupted:
                     Image(systemName: "pause.circle.fill")
                         .foregroundStyle(EmberTheme.need)
@@ -150,7 +165,7 @@ private struct SessionRow: View {
                     EmptyView()
                 }
                 Text(headline)
-                    .fontWeight(session.state == .complete ? .regular : .medium)
+                    .fontWeight(state == .complete ? .regular : .medium)
                     .foregroundStyle(headlineStyle)
                     .lineLimit(2)
             }
@@ -176,7 +191,7 @@ private struct SessionRow: View {
     }
 
     private var headline: String {
-        switch session.state {
+        switch state {
         case .recording: return IOSAppStrings.Recording.recording
         case .interrupted: return "Paused safely"
         case .processing: return IOSAppStrings.Recording.transcribing
@@ -189,7 +204,7 @@ private struct SessionRow: View {
     }
 
     private var headlineStyle: AnyShapeStyle {
-        switch session.state {
+        switch state {
         case .recording: return AnyShapeStyle(EmberTheme.live)
         case .processing: return AnyShapeStyle(.secondary)
         case .interrupted, .failed, .complete: return AnyShapeStyle(.primary)
@@ -197,7 +212,7 @@ private struct SessionRow: View {
     }
 
     private var whenLabel: String {
-        if session.state == .recording || session.state == .interrupted {
+        if state == .recording || state == .interrupted {
             return "Now"
         }
         return SessionDateFormatting.relativeTimestamp(for: session.createdAt)

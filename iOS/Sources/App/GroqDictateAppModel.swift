@@ -57,6 +57,7 @@ final class GroqDictateAppModel: ObservableObject {
     private var notifiedPendingSessionID: UUID?
     private var hasRestored = false
     private var restorationTask: Task<Void, Never>?
+    private var pasteboardTask: Task<Void, Never>?
     /// Five minutes; launching with `-part-seconds N` shortens it for device tests.
     private let segmentDuration: Duration = {
         let override = UserDefaults.standard.double(forKey: "part-seconds")
@@ -83,6 +84,15 @@ final class GroqDictateAppModel: ObservableObject {
         capture.onInterruption = { [weak self] event in
             self?.handleInterruption(event)
         }
+        pasteboardTask = Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: UIPasteboard.changedNotification) {
+                self?.refreshClipboardState()
+            }
+        }
+    }
+
+    deinit {
+        pasteboardTask?.cancel()
     }
 
     /// The list's recordings: all but a cancelled take waiting out its Undo.
@@ -111,10 +121,38 @@ final class GroqDictateAppModel: ObservableObject {
         case .start:
             Task { await startSession() }
         case .stop:
+            if let duration = currentSession?.duration {
+                clock.elapsed = duration
+            }
             Task { await stopSession() }
         case nil:
             break
         }
+    }
+
+    /// The session's state as the UI should show it. For the active recording,
+    /// `lifecycle` changes on the main actor before disk updates finish, so
+    /// the list row and dock switch in the same frame.
+    nonisolated static func displayState(
+        for session: RecordingSession,
+        currentSessionID: UUID?,
+        lifecycle: RecordingLifecycle
+    ) -> RecordingSession.State {
+        guard session.id == currentSessionID else { return session.state }
+        switch lifecycle {
+        case .stopping:
+            return .processing
+        case .interrupted:
+            return .interrupted
+        case .recording:
+            return .recording
+        case .idle, .starting, .resuming:
+            return session.state
+        }
+    }
+
+    func displayState(for session: RecordingSession) -> RecordingSession.State {
+        Self.displayState(for: session, currentSessionID: currentSessionID, lifecycle: lifecycle)
     }
 
     func saveSettings(
@@ -131,8 +169,12 @@ final class GroqDictateAppModel: ObservableObject {
             UserDefaults.standard.set(fixesText, forKey: Self.spellingFixesDefaultsKey)
             SharedKeychain.shareSpellingFixes(fixesText)
             self.apiKey = normalizedKey
+            let fixesChanged = fixesText != spellingFixesText
             spellingFixesText = fixesText
             self.spellingFixes = SpellingFixes(fixesText)
+            if fixesChanged, clipboardCopy?.kind == .transcript {
+                clipboardCopy = nil
+            }
             if let audioRetention {
                 UserDefaults.standard.set(audioRetention.rawValue, forKey: AudioRetentionPolicy.userDefaultsKey)
                 self.audioRetention = audioRetention
@@ -178,7 +220,11 @@ final class GroqDictateAppModel: ObservableObject {
 
     func copyTranscript(_ session: RecordingSession) {
         UIPasteboard.general.string = text(of: session)
-        clipboardCopy = ClipboardCopy(sessionID: session.id, changeCount: UIPasteboard.general.changeCount)
+        clipboardCopy = ClipboardCopy(
+            sessionID: session.id,
+            kind: .transcript,
+            changeCount: UIPasteboard.general.changeCount
+        )
         clearPendingClipboardCopy()
     }
 
@@ -186,14 +232,27 @@ final class GroqDictateAppModel: ObservableObject {
     func copyOriginalTranscript(_ session: RecordingSession) {
         guard let original = session.originalTranscript else { return }
         UIPasteboard.general.string = original
-        clipboardCopy = nil
+        clipboardCopy = ClipboardCopy(
+            sessionID: session.id,
+            kind: .original,
+            changeCount: UIPasteboard.general.changeCount
+        )
         clearPendingClipboardCopy()
     }
 
     /// True until anything else is copied; the change count says so without
     /// reading the pasteboard.
     func isOnClipboard(_ sessionID: UUID) -> Bool {
-        clipboardCopy?.sessionID == sessionID && clipboardCopy?.changeCount == UIPasteboard.general.changeCount
+        clipboardCopy?.matches(sessionID: sessionID, kind: .transcript, changeCount: UIPasteboard.general.changeCount) ?? false
+    }
+
+    func isOriginalOnClipboard(_ sessionID: UUID) -> Bool {
+        clipboardCopy?.matches(sessionID: sessionID, kind: .original, changeCount: UIPasteboard.general.changeCount) ?? false
+    }
+
+    func refreshClipboardState() {
+        guard let clipboardCopy, clipboardCopy.changeCount != UIPasteboard.general.changeCount else { return }
+        self.clipboardCopy = nil
     }
 
     func canDelete(_ session: RecordingSession) -> Bool {
@@ -233,6 +292,7 @@ final class GroqDictateAppModel: ObservableObject {
     /// Runs on `UIApplication.didBecomeActiveNotification`, where iOS
     /// guarantees `applicationState == .active` so pasteboard writes take.
     func appDidBecomeActive() {
+        refreshClipboardState()
         clearTranscriptNotifications()
         resumeAfterReturningToApp()
         if hasRestored {
@@ -390,6 +450,9 @@ final class GroqDictateAppModel: ObservableObject {
         TimingDiagnostics.shared.record(.recordingStopped, sessionID: sessionID)
         stopUptimes[sessionID] = ProcessInfo.processInfo.systemUptime
         await endActiveSegment(sessionID: sessionID, sessionState: .processing)
+        if discardedTake?.sessionID != sessionID {
+            stoppedSessionID = sessionID
+        }
         currentSessionID = nil
         clock.elapsed = 0
         lifecycle = .idle
@@ -512,6 +575,9 @@ final class GroqDictateAppModel: ObservableObject {
         switch event {
         case .began, .routeLost:
             guard lifecycle == .recording, let sessionID = currentSessionID else { return }
+            if let duration = currentSession?.duration {
+                clock.elapsed = duration
+            }
             lifecycle = .interrupted
             TimingDiagnostics.shared.record(event == .routeLost ? .routeLost : .interruptionBegan, sessionID: sessionID)
             let pendingRotation = rotationTask
@@ -777,7 +843,7 @@ final class GroqDictateAppModel: ObservableObject {
         clearTranscriptNotifications()
         stoppedSessionID = session.id
         copiedSessionID = session.id
-        clipboardCopy = ClipboardCopy(sessionID: session.id, changeCount: pasteboard.changeCount)
+        clipboardCopy = ClipboardCopy(sessionID: session.id, kind: .transcript, changeCount: pasteboard.changeCount)
         returnCardToIdle(after: session.id)
         TimingDiagnostics.shared.record(
             .transcriptReady,
@@ -951,9 +1017,19 @@ struct PendingClipboardCopy: Codable, Equatable {
     }
 }
 
-private struct ClipboardCopy {
+private struct ClipboardCopy: Equatable {
+    enum Kind: Equatable {
+        case transcript
+        case original
+    }
+
     let sessionID: UUID
+    let kind: Kind
     let changeCount: Int
+
+    func matches(sessionID: UUID, kind: Kind, changeCount: Int) -> Bool {
+        self.sessionID == sessionID && self.kind == kind && self.changeCount == changeCount
+    }
 }
 
 @MainActor
