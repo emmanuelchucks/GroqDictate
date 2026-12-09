@@ -51,6 +51,7 @@
 		A195DEB2BD188E683551861C /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71FFD4D11D3D8C7EB99FAC38 /* SessionStore.swift */; };
 		A2B976F13A9B2252B9FD36A8 /* EmberTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AB5525E84B1D0748352393F /* EmberTheme.swift */; };
 		B05B65EA4AC165118DD4629D /* SetupWindowCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC98FC2E5761699FE2F13BD /* SetupWindowCoordinator.swift */; };
+		B2D99C645C7A307B56061E12 /* RecorderDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DA9824AE11A2AC6AABC3E06 /* RecorderDock.swift */; };
 		B393F8135CE951BFE04FCBF8 /* SessionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 922D9386748E86345E4083BC /* SessionStoreTests.swift */; };
 		B3CE2A5AE59AD5180BF1B1A3 /* RecordingLifecycleAndPromptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 145F3072653C303545EC06CB /* RecordingLifecycleAndPromptTests.swift */; };
 		B5A43420E0E57A9F1BA3E4A8 /* SetupConfigurationControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57F580D523290A401E280B89 /* SetupConfigurationControllerTests.swift */; };
@@ -134,6 +135,7 @@
 		48D82E8C0597374FF2AE2689 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
 		4AB5525E84B1D0748352393F /* EmberTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmberTheme.swift; sourceTree = "<group>"; };
 		4AFBC7BAF12D5F0CB15EBC5B /* CallAssistPresenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallAssistPresenceTests.swift; sourceTree = "<group>"; };
+		4DA9824AE11A2AC6AABC3E06 /* RecorderDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderDock.swift; sourceTree = "<group>"; };
 		52836046DE6233BAC2C6C2CC /* UploadMetricsDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadMetricsDelegate.swift; sourceTree = "<group>"; };
 		56D812340D0A4DD77CA2B9BE /* SharedKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedKeychain.swift; sourceTree = "<group>"; };
 		57F580D523290A401E280B89 /* SetupConfigurationControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupConfigurationControllerTests.swift; sourceTree = "<group>"; };
@@ -413,6 +415,7 @@
 				B8AFBADD28B120FFF5999E29 /* ContentView.swift */,
 				0A26C333E13D74C88F1375ED /* DeleteConfirmation.swift */,
 				4AB5525E84B1D0748352393F /* EmberTheme.swift */,
+				4DA9824AE11A2AC6AABC3E06 /* RecorderDock.swift */,
 				646F95D12A4D506850C709F0 /* SessionDetailView.swift */,
 				A42E63B44CC5C2DAD5AC7322 /* SettingsView.swift */,
 			);
@@ -692,6 +695,7 @@
 				C1797136EC008188D0BABCCD /* GroqDictateAppModel.swift in Sources */,
 				5B1FCEE75BB5F29343889699 /* GroqDictateIOSApp.swift in Sources */,
 				3650FAB8442957390F8FF04F /* IOSAppStrings.swift in Sources */,
+				B2D99C645C7A307B56061E12 /* RecorderDock.swift in Sources */,
 				E0076DA83F9D1B9F9BF3BC9B /* RecordingLifecycle.swift in Sources */,
 				990C6E591524ECD25AF8A277 /* RecordingSession.swift in Sources */,
 				0030D4588317E10EC8B746E1 /* SerialRunner.swift in Sources */,

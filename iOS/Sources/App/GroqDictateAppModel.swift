@@ -10,8 +10,22 @@ final class GroqDictateAppModel: ObservableObject {
     static let shared = GroqDictateAppModel()
     @Published private(set) var sessions: [RecordingSession] = []
     @Published private(set) var currentSessionID: UUID?
-    @Published private(set) var elapsed: TimeInterval = 0
-    @Published private(set) var lifecycle: RecordingLifecycle = .idle
+    /// The current recording's length, ticking each second. Its own object, so
+    /// only the views that show it redraw each second, not the whole list.
+    let clock = RecorderClock()
+    @Published private(set) var lifecycle: RecordingLifecycle = .idle {
+        didSet {
+            guard lifecycle != oldValue else { return }
+            if lifecycle == .recording {
+                levels.start { [capture] in capture.level }
+            } else if oldValue == .recording {
+                levels.stop()
+            }
+        }
+    }
+    /// The mic's recent loudness, for the dock; kept after Stop so the take's
+    /// shape can stay on screen while it transcribes.
+    let levels = RecorderLevels()
     @Published private(set) var apiKey: String
     @Published private(set) var spellingFixesText: String
     @Published private(set) var spellingFixes: SpellingFixes
@@ -290,6 +304,7 @@ final class GroqDictateAppModel: ObservableObject {
             createdID = created.id
             let session = try await startSegment(sessionID: created.id, stateIfRefused: .failed)
             currentSessionID = session.id
+            levels.reset()
             lifecycle = .recording
             TimingDiagnostics.shared.record(.recordingStarted, sessionID: session.id)
             replace(session)
@@ -358,7 +373,7 @@ final class GroqDictateAppModel: ObservableObject {
         setPendingClipboardCopy(PendingClipboardCopy(sessionID: sessionID, stoppedAt: Date()))
         await endActiveSegment(sessionID: sessionID, sessionState: .processing)
         currentSessionID = nil
-        elapsed = 0
+        clock.elapsed = 0
         lifecycle = .idle
         await process(sessionID: sessionID)
     }
@@ -428,7 +443,7 @@ final class GroqDictateAppModel: ObservableObject {
                       currentSessionID == sessionID
                 else { return }
                 await endActiveSegment(sessionID: sessionID, sessionState: .interrupted)
-                elapsed = currentSession?.duration ?? elapsed
+                clock.elapsed = currentSession?.duration ?? clock.elapsed
             }
         case .ended(let shouldResume):
             guard lifecycle == .interrupted else { return }
@@ -478,7 +493,7 @@ final class GroqDictateAppModel: ObservableObject {
         elapsedTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                elapsed = currentSession?.duration ?? 0
+                clock.elapsed = currentSession?.duration ?? 0
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -871,5 +886,43 @@ private final class BackgroundTask {
         guard identifier != .invalid else { return }
         UIApplication.shared.endBackgroundTask(identifier)
         identifier = .invalid
+    }
+}
+
+@MainActor
+final class RecorderClock: ObservableObject {
+    @Published var elapsed: TimeInterval = 0
+}
+
+/// The last few seconds of mic loudness, read about 12 times a second (the
+/// keyboard's rate) while the app is on screen. Only the dock's waveform
+/// observes it, so its updates don't redraw the list.
+@MainActor
+final class RecorderLevels: ObservableObject {
+    static let count = 64
+    @Published private(set) var values = [Float](repeating: 0, count: RecorderLevels.count)
+    private var task: Task<Void, Never>?
+
+    func reset() {
+        values = [Float](repeating: 0, count: Self.count)
+    }
+
+    func start(reading level: @escaping @MainActor () -> Float) {
+        task?.cancel()
+        task = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if UIApplication.shared.applicationState == .active {
+                    values.removeFirst()
+                    values.append(level())
+                }
+                try? await Task.sleep(for: .milliseconds(85))
+            }
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
     }
 }

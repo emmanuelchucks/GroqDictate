@@ -104,6 +104,14 @@ final class AudioCaptureService: NSObject {
         isRecording = true
     }
 
+    /// The mic's loudness now, 0 to 1 on the keyboard's -50 to -10 dBFS scale.
+    var level: Float {
+        guard let recorder, recorder.isRecording else { return 0 }
+        recorder.updateMeters()
+        let decibels = recorder.averagePower(forChannel: 0)
+        return min(max((decibels + 50) / 40, 0), 1)
+    }
+
     func stop() {
         recorder?.stop()
         recorder = nil
@@ -113,6 +121,7 @@ final class AudioCaptureService: NSObject {
 
     private func makeRecorder(fileURL: URL) throws -> AVAudioRecorder {
         let recorder = try AVAudioRecorder(url: fileURL, settings: recorderSettings)
+        recorder.isMeteringEnabled = true
         recorder.prepareToRecord()
         return recorder
     }

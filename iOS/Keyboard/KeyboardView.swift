@@ -667,7 +667,7 @@ private struct RetryPill: View {
             HStack(spacing: 4) {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 11.5, weight: .bold))
-                Text(KeyboardStrings.retry)
+                Text(IOSAppStrings.Transcription.retryShort)
                     .font(.system(size: 13, weight: .semibold))
             }
             .padding(.horizontal, 13)

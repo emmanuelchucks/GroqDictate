@@ -22,6 +22,8 @@ enum IOSAppStrings {
         static let pendingKey = "Add a Groq API key to transcribe"
         static let audioSafe = "Transcription stopped. Audio saved."
         static let retry = "Retry transcription"
+        /// The short form beside a failure reason, in the dock and the keyboard.
+        static let retryShort = "Retry"
         static let readyTapToCopy = "Tap to copy"
     }
 
