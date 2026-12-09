@@ -172,7 +172,7 @@ final class GroqDictateAppModel: ObservableObject {
             let fixesChanged = fixesText != spellingFixesText
             spellingFixesText = fixesText
             self.spellingFixes = SpellingFixes(fixesText)
-            if fixesChanged, clipboardCopy?.kind == .transcript {
+            if fixesChanged {
                 clipboardCopy = nil
             }
             if let audioRetention {
@@ -220,11 +220,7 @@ final class GroqDictateAppModel: ObservableObject {
 
     func copyTranscript(_ session: RecordingSession) {
         UIPasteboard.general.string = text(of: session)
-        clipboardCopy = ClipboardCopy(
-            sessionID: session.id,
-            kind: .transcript,
-            changeCount: UIPasteboard.general.changeCount
-        )
+        clipboardCopy = ClipboardCopy(sessionID: session.id, changeCount: UIPasteboard.general.changeCount)
         clearPendingClipboardCopy()
     }
 
@@ -232,22 +228,14 @@ final class GroqDictateAppModel: ObservableObject {
     func copyOriginalTranscript(_ session: RecordingSession) {
         guard let original = session.originalTranscript else { return }
         UIPasteboard.general.string = original
-        clipboardCopy = ClipboardCopy(
-            sessionID: session.id,
-            kind: .original,
-            changeCount: UIPasteboard.general.changeCount
-        )
+        clipboardCopy = nil
         clearPendingClipboardCopy()
     }
 
     /// True until anything else is copied; the change count says so without
     /// reading the pasteboard.
     func isOnClipboard(_ sessionID: UUID) -> Bool {
-        clipboardCopy?.matches(sessionID: sessionID, kind: .transcript, changeCount: UIPasteboard.general.changeCount) ?? false
-    }
-
-    func isOriginalOnClipboard(_ sessionID: UUID) -> Bool {
-        clipboardCopy?.matches(sessionID: sessionID, kind: .original, changeCount: UIPasteboard.general.changeCount) ?? false
+        clipboardCopy?.sessionID == sessionID && clipboardCopy?.changeCount == UIPasteboard.general.changeCount
     }
 
     func refreshClipboardState() {
@@ -843,7 +831,7 @@ final class GroqDictateAppModel: ObservableObject {
         clearTranscriptNotifications()
         stoppedSessionID = session.id
         copiedSessionID = session.id
-        clipboardCopy = ClipboardCopy(sessionID: session.id, kind: .transcript, changeCount: pasteboard.changeCount)
+        clipboardCopy = ClipboardCopy(sessionID: session.id, changeCount: pasteboard.changeCount)
         returnCardToIdle(after: session.id)
         TimingDiagnostics.shared.record(
             .transcriptReady,
@@ -1018,18 +1006,8 @@ struct PendingClipboardCopy: Codable, Equatable {
 }
 
 private struct ClipboardCopy: Equatable {
-    enum Kind: Equatable {
-        case transcript
-        case original
-    }
-
     let sessionID: UUID
-    let kind: Kind
     let changeCount: Int
-
-    func matches(sessionID: UUID, kind: Kind, changeCount: Int) -> Bool {
-        self.sessionID == sessionID && self.kind == kind && self.changeCount == changeCount
-    }
 }
 
 @MainActor

@@ -73,8 +73,10 @@ final class KeyboardDictation: ObservableObject {
     func toggle() {
         switch phase {
         case .ready, .inserted, .failed:
+            phase = .starting
             Task { await start() }
         case .recording:
+            phase = .transcribing
             transcription = Task { await stopAndTranscribe() }
         case .starting, .transcribing, .blocked:
             break

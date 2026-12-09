@@ -178,7 +178,7 @@ final class RecordingLifecycleAndPromptTests: XCTestCase {
     }
 
     @MainActor
-    func testClipboardStateTracksTranscriptAndOriginalAndClearsOnExternalCopy() {
+    func testClipboardStateTracksTranscriptAndClearsOnOriginalOrExternalCopy() {
         let model = GroqDictateAppModel.shared
         var session = RecordingSession()
         session.state = .complete
@@ -191,15 +191,15 @@ final class RecordingLifecycleAndPromptTests: XCTestCase {
 
         model.copyTranscript(session)
         XCTAssertTrue(model.isOnClipboard(session.id))
-        XCTAssertFalse(model.isOriginalOnClipboard(session.id))
 
         model.copyOriginalTranscript(session)
         XCTAssertFalse(model.isOnClipboard(session.id))
-        XCTAssertTrue(model.isOriginalOnClipboard(session.id))
+
+        model.copyTranscript(session)
+        XCTAssertTrue(model.isOnClipboard(session.id))
 
         UIPasteboard.general.string = "Something copied elsewhere"
         model.refreshClipboardState()
         XCTAssertFalse(model.isOnClipboard(session.id))
-        XCTAssertFalse(model.isOriginalOnClipboard(session.id))
     }
 }
