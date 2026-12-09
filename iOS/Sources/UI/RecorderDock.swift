@@ -20,10 +20,12 @@ enum DockState: Equatable {
     /// Some part couldn't be transcribed. `reason` is a short line such as "Check connection".
     /// The state stays until Retry succeeds or a new recording starts.
     case failed(duration: TimeInterval, reason: String?, canRetry: Bool)
+    /// Cancelled while recording; Undo keeps it for a few seconds, then it's deleted.
+    case discarded(duration: TimeInterval)
 
     #if DEBUG
     /// A fixed state for screenshots where there is no microphone:
-    /// launch with `-qa-recorder ready|recording|paused|resuming|transcribing|copied|nospeech|failed`.
+    /// launch with `-qa-recorder ready|recording|paused|resuming|transcribing|copied|nospeech|failed|discarded`.
     static func forced(_ name: String?) -> DockState? {
         switch name {
         case "ready": return .ready
@@ -34,6 +36,7 @@ enum DockState: Equatable {
         case "copied": return .copied(duration: 67)
         case "nospeech": return .noSpeech(duration: 4)
         case "failed": return .failed(duration: 67, reason: "Check connection", canRetry: true)
+        case "discarded": return .discarded(duration: 67)
         default: return nil
         }
     }
@@ -46,6 +49,10 @@ struct DockActions {
     let toggleRecording: () -> Void
     let resume: () -> Void
     let retry: () -> Void
+    /// Cancel while recording.
+    let cancel: () -> Void
+    /// Keep a cancelled take while Undo is offered.
+    let undo: () -> Void
 }
 
 /// The recorder at the bottom of the home screen: the keyboard's instrument
@@ -145,6 +152,17 @@ struct RecorderDock: View {
                 fill: Color(uiColor: .label), ink: Color(uiColor: .systemBackground), action: actions.retry
             )
             .accessibilityLabel(IOSAppStrings.Transcription.retry)
+        case .cancel:
+            // Quiet beside the vermilion Stop: the keyboard's Cancel key, not a second signal.
+            DockPill(
+                title: IOSAppStrings.Recording.cancel, systemImage: "xmark",
+                fill: Color(uiColor: .tertiarySystemFill), ink: .primary, action: actions.cancel
+            )
+        case .undo:
+            DockPill(
+                title: IOSAppStrings.Recording.undo, systemImage: "arrow.uturn.backward",
+                fill: Color(uiColor: .label), ink: Color(uiColor: .systemBackground), action: actions.undo
+            )
         }
     }
 
@@ -205,6 +223,8 @@ private struct DockReading {
     enum Action {
         case resume(enabled: Bool)
         case retry
+        case cancel
+        case undo
     }
 
     var timer: String
@@ -242,7 +262,7 @@ private extension DockReading {
         case .recording(let elapsed):
             self.init(
                 timer: elapsed.formattedDuration, timerInk: .primary, wave: .live,
-                status: IOSAppStrings.Recording.recording, statusInk: .live, disc: .stop
+                status: IOSAppStrings.Recording.recording, statusInk: .live, action: .cancel, disc: .stop
             )
         case .paused(let elapsed):
             self.init(
@@ -277,6 +297,11 @@ private extension DockReading {
                 timer: duration.formattedDuration, timerInk: .secondary, wave: .settled,
                 status: reason ?? IOSAppStrings.Recording.notTranscribed, statusInk: .primary, symbol: .warning,
                 action: canRetry ? .retry : nil
+            )
+        case .discarded(let duration):
+            self.init(
+                timer: duration.formattedDuration, timerInk: .secondary, wave: .settled,
+                status: IOSAppStrings.Recording.discarded, statusInk: .secondary, action: .undo
             )
         }
     }

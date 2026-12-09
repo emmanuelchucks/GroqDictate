@@ -6,7 +6,7 @@ final class TimingDiagnostics: @unchecked Sendable {
     enum Event: String, Codable {
         case launch, active, inactive, background
         case restorationStarted, restorationFinished
-        case recordingStarted, recordingStartFailed, recordingStopped
+        case recordingStarted, recordingStartFailed, recordingStopped, recordingDiscarded, discardUndone
         case interruptionBegan, routeLost, interruptionEnded, recordingResumed, resumeFailed
         case transcriptReady
         case speechChecked

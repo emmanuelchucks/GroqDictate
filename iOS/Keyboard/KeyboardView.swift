@@ -82,11 +82,9 @@ struct KeyboardView: View {
     @ViewBuilder
     private var readoutContent: some View {
         switch dictation.phase {
-        case .failed(let message):
-            failedReadout(message: message)
         case .blocked(let message):
             blockedReadout(message: message)
-        case .ready, .starting, .recording, .transcribing, .inserted:
+        case .ready, .starting, .recording, .transcribing, .inserted, .failed:
             instrumentReadout
         }
     }
@@ -108,9 +106,10 @@ struct KeyboardView: View {
 
             Spacer(minLength: 0)
 
+            // Tall enough for Retry at its end, so a failed take keeps the same layout.
             statusCaption
                 .lineLimit(1)
-                .frame(height: 20, alignment: .leading)
+                .frame(height: 36, alignment: .leading)
         }
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -133,15 +132,15 @@ struct KeyboardView: View {
                     .foregroundStyle(Color(uiColor: .label))
             }
 
-        case .transcribing, .inserted:
-            // The length of the take just recorded; Retry has none to show.
+        case .transcribing, .inserted, .failed:
+            // The length of the take just recorded; a take reopened for Retry has none to show.
             Text(DurationFormatting.format(capturedDuration))
                 .font(Self.timerFont)
                 .monospacedDigit()
-                .foregroundStyle(Color(uiColor: dictation.phase == .transcribing ? .secondaryLabel : .label))
+                .foregroundStyle(Color(uiColor: dictation.phase == .inserted ? .label : .secondaryLabel))
                 .opacity(hasCapturedDuration ? 1 : 0)
 
-        case .failed, .blocked:
+        case .blocked:
             EmptyView()
         }
     }
@@ -180,30 +179,29 @@ struct KeyboardView: View {
             }
             .foregroundStyle(Color(uiColor: .label))
 
-        case .failed, .blocked:
+        case .failed(let message):
+            // The reason, then what to do about it, on one line, as in the app's dock.
+            HStack(spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(EmberTheme.need)
+                    Text(message)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Color(uiColor: .label))
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if dictation.canRetry {
+                    RetryPill(action: dictation.retry)
+                }
+            }
+
+        case .blocked:
             EmptyView()
         }
-    }
-
-    private func failedReadout(message: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(EmberTheme.need)
-                Text(message)
-                    .font(.system(size: 15.5, weight: .semibold))
-                    .foregroundStyle(Color(uiColor: .label))
-                    .lineLimit(3)
-                    .minimumScaleFactor(0.9)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if dictation.canRetry {
-                RetryPill(action: dictation.retry)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
     private func blockedReadout(message: String) -> some View {
@@ -262,7 +260,7 @@ struct KeyboardView: View {
             HStack(spacing: 5) {
                 Image(systemName: showingCancel ? "xmark" : "arrow.uturn.backward")
                     .font(.system(size: 12, weight: .bold))
-                Text(showingCancel ? KeyboardStrings.cancel : KeyboardStrings.undo)
+                Text(showingCancel ? IOSAppStrings.Recording.cancel : IOSAppStrings.Recording.undo)
                     .font(.system(size: 15, weight: .medium))
                     .lineLimit(1)
             }
@@ -564,7 +562,8 @@ private struct HairlineWaveform: View {
                 context.stroke(path, with: .color(ConsolePalette.waveformInk.opacity(glow)), style: style)
             }
 
-        case .inserted:
+        case .inserted, .failed:
+            // The take, held still: inserted, or kept for Retry.
             let style = StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
             let shading = GraphicsContext.Shading.color(ConsolePalette.waveformInk.opacity(0.40))
 
@@ -585,7 +584,7 @@ private struct HairlineWaveform: View {
                 context.stroke(path, with: shading, style: style)
             }
 
-        case .failed, .blocked:
+        case .blocked:
             break
         }
     }

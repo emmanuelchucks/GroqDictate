@@ -187,6 +187,4 @@ enum KeyboardStrings {
     static let needsKey = "Add your Groq API key in the GroqDictate app"
     static let inserted = "Inserted"
     static let starting = "Starting…"
-    static let cancel = "Cancel"
-    static let undo = "Undo"
 }

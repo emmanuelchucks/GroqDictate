@@ -13,6 +13,11 @@ final class GroqDictateAppModel: ObservableObject {
     /// The current recording's length, ticking each second. Its own object, so
     /// only the views that show it redraw each second, not the whole list.
     let clock = RecorderClock()
+    /// A cancelled take while its Undo is offered; its row is hidden meanwhile.
+    @Published private(set) var discardedTake: DiscardedTake?
+    private var discardExpiry: Task<Void, Never>?
+    static let undoableDiscardSeconds: TimeInterval = 10
+    static let discardUndoSeconds: TimeInterval = 5
     @Published private(set) var lifecycle: RecordingLifecycle = .idle {
         didSet {
             guard lifecycle != oldValue else { return }
@@ -78,6 +83,12 @@ final class GroqDictateAppModel: ObservableObject {
         capture.onInterruption = { [weak self] event in
             self?.handleInterruption(event)
         }
+    }
+
+    /// The list's recordings: all but a cancelled take waiting out its Undo.
+    var listedSessions: [RecordingSession] {
+        guard let hidden = discardedTake?.sessionID else { return sessions }
+        return sessions.filter { $0.id != hidden }
     }
 
     var currentSession: RecordingSession? { sessions.first { $0.id == currentSessionID } }
@@ -281,6 +292,7 @@ final class GroqDictateAppModel: ObservableObject {
     }
 
     private func startSession(requestPermission: Bool = true) async {
+        if discardedTake?.captureEnded == true { await deleteDiscarded() }
         stoppedSessionID = nil
         copiedSessionID = nil
         clearPendingClipboardCopy()
@@ -350,6 +362,14 @@ final class GroqDictateAppModel: ObservableObject {
     }
 
     private func stopSession() async {
+        guard let sessionID = await endCapture() else { return }
+        await keep(sessionID)
+    }
+
+    /// Stops the recorder and ends the live part. The recording is left
+    /// finished and waiting to transcribe, so if the app dies before the next
+    /// step, relaunch transcribes it rather than losing it.
+    private func endCapture() async -> UUID? {
         lifecycle = .stopping
         let pendingRotation = rotationTask
         pendingRotation?.cancel()
@@ -364,18 +384,82 @@ final class GroqDictateAppModel: ObservableObject {
         }
         guard let sessionID = currentSessionID else {
             lifecycle = .idle
-            return
+            return nil
         }
         capture.stop()
         TimingDiagnostics.shared.record(.recordingStopped, sessionID: sessionID)
         stopUptimes[sessionID] = ProcessInfo.processInfo.systemUptime
-        stoppedSessionID = sessionID
-        setPendingClipboardCopy(PendingClipboardCopy(sessionID: sessionID, stoppedAt: Date()))
         await endActiveSegment(sessionID: sessionID, sessionState: .processing)
         currentSessionID = nil
         clock.elapsed = 0
         lifecycle = .idle
+        return sessionID
+    }
+
+    /// What Stop does with a finished recording: transcribe it and copy the text.
+    private func keep(_ sessionID: UUID) async {
+        stoppedSessionID = sessionID
+        setPendingClipboardCopy(PendingClipboardCopy(sessionID: sessionID, stoppedAt: Date()))
         await process(sessionID: sessionID)
+    }
+
+    // MARK: Cancel
+
+    /// Cancel while recording, as Esc on the Mac: a take of ten seconds or
+    /// more (or with finished parts) is held for five seconds with Undo, which
+    /// keeps it as if Stop had been pressed; a shorter one is dropped at once.
+    func cancelRecording() {
+        guard lifecycle == .recording, let session = currentSession else { return }
+        let canUndo = clock.elapsed >= Self.undoableDiscardSeconds || session.segments.count > 1
+        discardedTake = DiscardedTake(sessionID: session.id, duration: clock.elapsed, canUndo: canUndo)
+        Task { await discardSession() }
+    }
+
+    func undoDiscard() {
+        guard let take = discardedTake, take.canUndo else { return }
+        discardExpiry?.cancel()
+        discardExpiry = nil
+        discardedTake = nil
+        TimingDiagnostics.shared.record(.discardUndone, sessionID: take.sessionID)
+        // Before the recorder has finished stopping, discardSession keeps it.
+        if take.captureEnded {
+            Task { await keep(take.sessionID) }
+        }
+    }
+
+    private func discardSession() async {
+        guard let sessionID = await endCapture() else {
+            discardedTake = nil
+            return
+        }
+        TimingDiagnostics.shared.record(.recordingDiscarded, sessionID: sessionID)
+        guard let take = discardedTake, take.sessionID == sessionID else {
+            // Undone while the recorder was stopping.
+            await keep(sessionID)
+            return
+        }
+        guard take.canUndo else {
+            await deleteDiscarded()
+            return
+        }
+        discardedTake?.captureEnded = true
+        let background = BackgroundTask(name: "Discard")
+        discardExpiry = Task { [weak self] in
+            defer { background.end() }
+            try? await Task.sleep(for: .seconds(Self.discardUndoSeconds))
+            guard !Task.isCancelled, let self, self.discardedTake?.sessionID == sessionID else { return }
+            await self.deleteDiscarded()
+        }
+    }
+
+    private func deleteDiscarded() async {
+        guard let take = discardedTake else { return }
+        discardExpiry?.cancel()
+        discardExpiry = nil
+        try? await store.delete(take.sessionID)
+        sessions.removeAll { $0.id == take.sessionID }
+        stopUptimes.removeValue(forKey: take.sessionID)
+        discardedTake = nil
     }
 
     /// Ends the current part where the recorder's whole frames end so far
@@ -887,6 +971,13 @@ private final class BackgroundTask {
         UIApplication.shared.endBackgroundTask(identifier)
         identifier = .invalid
     }
+}
+
+struct DiscardedTake: Equatable {
+    let sessionID: UUID
+    let duration: TimeInterval
+    let canUndo: Bool
+    var captureEnded = false
 }
 
 @MainActor

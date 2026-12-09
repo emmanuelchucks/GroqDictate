@@ -9,7 +9,7 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(model.sessions) { session in
+                ForEach(model.listedSessions) { session in
                     NavigationLink {
                         SessionDetailView(sessionID: session.id, model: model)
                     } label: {
@@ -77,7 +77,9 @@ private struct RecorderDockHost: View {
             actions: DockActions(
                 toggleRecording: { model.toggleRecording() },
                 resume: { model.resume() },
-                retry: { if let id = model.stoppedSession?.id { model.retry(id) } }
+                retry: { if let id = model.stoppedSession?.id { model.retry(id) } },
+                cancel: { model.cancelRecording() },
+                undo: { model.undoDiscard() }
             )
         )
     }
@@ -89,6 +91,9 @@ private struct RecorderDockHost: View {
             return forced
         }
         #endif
+        if let take = model.discardedTake {
+            return take.canUndo ? .discarded(duration: take.duration) : .ready
+        }
         let elapsed = clock.elapsed
         switch model.lifecycle {
         case .recording:
