@@ -231,7 +231,15 @@ struct ContentView: View {
                 indicator: .spinner,
                 detail: .timer(timer, large: true)
             )
-        case .starting, .stopping, .idle:
+        case .stopping:
+            // Stop is saving the last part; it's transcribing from here on,
+            // so the dock doesn't flash Ready in between.
+            return RecorderStatus(
+                title: IOSAppStrings.Recording.transcribing,
+                indicator: .spinner,
+                detail: .timer(timer, large: false)
+            )
+        case .starting, .idle:
             break
         }
         guard let session = model.stoppedSession else {
