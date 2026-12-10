@@ -1177,6 +1177,8 @@ final class AudioRecorder {
         }
     }
 
+    /// Input devices as System Settings lists them: devices a driver marks hidden
+    /// (`kAudioDevicePropertyIsHidden`) are left out, though one stored by UID still records.
     static func availableInputDevices() -> [AudioDevice] {
         let systemObject = AudioObjectID(kAudioObjectSystemObject)
         var address = AudioObjectPropertyAddress(
@@ -1192,11 +1194,22 @@ final class AudioRecorder {
         AudioObjectGetPropertyData(systemObject, &address, 0, nil, &size, &ids)
 
         return ids.compactMap { id in
-            guard inputChannelCount(for: id) > 0 else { return nil }
+            guard inputChannelCount(for: id) > 0, !isHidden(id) else { return nil }
             let name = stringProperty(kAudioDevicePropertyDeviceNameCFString, of: id)
             let uid = stringProperty(kAudioDevicePropertyDeviceUID, of: id)
             return AudioDevice(uid: uid, name: name, deviceID: id)
         }
+    }
+
+    private static func isHidden(_ deviceID: AudioDeviceID) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyIsHidden,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var hidden: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &hidden) == noErr && hidden != 0
     }
 
     private static func inputChannelCount(for deviceID: AudioDeviceID) -> Int {
