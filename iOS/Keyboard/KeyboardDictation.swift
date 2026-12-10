@@ -42,6 +42,8 @@ final class KeyboardDictation: ObservableObject {
     @Published private(set) var resumeNote: String?
     /// The text before the cursor, to tell whether a reopened keyboard is back where the take began.
     var textBeforeCursor: () -> String? = { nil }
+    /// iOS's identifier for the text field the keyboard is typing into.
+    var fieldID: () -> UUID? = { nil }
     /// Deletes `text` if it is still right before the cursor.
     var removeBeforeCursor: (String) -> Bool = { _ in false }
     let microphone = WebMicrophone()
@@ -75,6 +77,7 @@ final class KeyboardDictation: ObservableObject {
     /// A failure Retry can't help with (the audio can't be read) offers none.
     private var failureOffersRetry = true
     private var takeBeganAfter: String?
+    private var takeFieldID: UUID?
     private var stoppedByLeaving = false
     private var takeInfoSavedAt: TimeInterval = 0
 
@@ -84,6 +87,7 @@ final class KeyboardDictation: ObservableObject {
         var offersRetry: Bool
         var failure: String?
         var beganAfter: String?
+        var fieldID: UUID?
         var stoppedByLeaving: Bool?
     }
 
@@ -297,6 +301,7 @@ final class KeyboardDictation: ObservableObject {
         readings = WaveformReadings(endingAt: ProcessInfo.processInfo.systemUptime)
         takeDuration = nil
         takeBeganAfter = textBeforeCursor()
+        takeFieldID = fieldID()
         stoppedByLeaving = false
         // WebKit hands over the raw mic with no gain control, hence its own scale.
         microphone.onAudio = { [weak self] samples, sampleRate in
@@ -343,7 +348,7 @@ final class KeyboardDictation: ObservableObject {
     private func saveTakeInfo(failure: String? = nil, cutOffIfFound: Bool = false) {
         let info = TakeInfo(
             readings: readings, duration: takeDuration ?? 0, offersRetry: failureOffersRetry, failure: failure,
-            beganAfter: takeBeganAfter, stoppedByLeaving: stoppedByLeaving || cutOffIfFound
+            beganAfter: takeBeganAfter, fieldID: takeFieldID, stoppedByLeaving: stoppedByLeaving || cutOffIfFound
         )
         try? JSONEncoder().encode(info).write(to: takeInfo, options: .atomic)
     }
@@ -364,6 +369,7 @@ final class KeyboardDictation: ObservableObject {
         takeDuration = info.duration > 0 ? info.duration : Self.length(of: take)
         failureOffersRetry = info.offersRetry
         takeBeganAfter = info.beganAfter
+        takeFieldID = info.fieldID
         stoppedByLeaving = info.stoppedByLeaving ?? false
         return info.failure ?? IOSAppStrings.Recording.notTranscribed
     }
@@ -422,6 +428,9 @@ final class KeyboardDictation: ObservableObject {
                 return
             }
             UIPasteboard.general.string = fixed
+            if resumed {
+                log.notice("same field=\(self.fieldID() == self.takeFieldID) same text before=\(self.textBeforeCursor() == self.takeBeganAfter) began empty=\((self.takeBeganAfter ?? "").isEmpty)")
+            }
             if resumed, textBeforeCursor() != takeBeganAfter {
                 log.notice("transcribed: waiting for Insert")
                 phase = .readyToInsert(fixed)
