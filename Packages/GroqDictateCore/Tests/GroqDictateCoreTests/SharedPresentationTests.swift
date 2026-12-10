@@ -11,21 +11,45 @@ final class SharedPresentationTests: XCTestCase {
         XCTAssertEqual(LoudnessScale.mic.level(rms: 0), 0)
     }
 
-    func testReadingsKeepTheLatestSixtyFourOldestFirst() {
+    func testReadingsKeepTheLatestOldestFirst() {
         var readings = WaveformReadings()
-        for value in 1...70 { readings.append(Float(value) / 100, at: Double(value) * WaveformReadings.interval) }
+        let total = WaveformReadings.count + 6
+        for value in 1...total { readings.append(Float(value) / 1000, at: Double(value) * WaveformReadings.interval) }
         XCTAssertEqual(readings.values.count, WaveformReadings.count)
-        XCTAssertEqual(readings.values.first, 0.07)
-        XCTAssertEqual(readings.values.last, 0.70)
-        XCTAssertEqual(readings.newestAt, 70 * WaveformReadings.interval, accuracy: 1e-9)
+        XCTAssertEqual(readings.values.first!, 0.007, accuracy: 1e-6)
+        XCTAssertEqual(readings.values.last!, Float(total) / 1000, accuracy: 1e-6)
+        XCTAssertEqual(readings.newestAt, Double(total) * WaveformReadings.interval, accuracy: 1e-9)
+    }
+
+    /// The Mac's recorder delivers its readings two or three at a time, every
+    /// 128 ms; the left edge must stay filled while the bars glide.
+    func testTheLeftEdgeStaysFilledAsReadingsArriveInBursts() {
+        for width in [190.0, 270.0, 300.0] {
+            var readings = WaveformReadings(endingAt: 0)
+            var delivered = 0.0
+            var nextReading = WaveformReadings.interval
+            for frame in 0..<600 {
+                let now = Double(frame) / 60
+                while delivered + 0.128 <= now {
+                    delivered += 0.128
+                    while nextReading <= delivered {
+                        readings.append(0.5, at: nextReading)
+                        nextReading += WaveformReadings.interval
+                    }
+                }
+                guard now > 1 else { continue }
+                let bars = WaveformShape.bars(.live, readings: readings, at: now - WaveformReadings.displayLag, width: width, pitch: 3)
+                XCTAssertLessThanOrEqual(bars.first!.x, WaveformShape.strokeWidth / 2 + 3, "width \(width), frame \(frame)")
+            }
+        }
     }
 
     func testARiseShowsAtOnceAndAFallEases() {
         var readings = WaveformReadings()
         readings.append(1, at: 0.05)
         readings.append(0, at: 0.10)
-        XCTAssertEqual(readings.values[62], 1)
-        XCTAssertEqual(readings.values[63], 0.7165, accuracy: 0.001, "falls over about 0.15 s, so a gap between syllables doesn't flicker")
+        XCTAssertEqual(readings.values[readings.values.count - 2], 1)
+        XCTAssertEqual(readings.values[readings.values.count - 1], 0.7165, accuracy: 0.001, "falls over about 0.15 s, so a gap between syllables doesn't flicker")
     }
 
     func testRawAudioBecomesOneReadingPerFiftyMilliseconds() {
@@ -40,7 +64,7 @@ final class SharedPresentationTests: XCTestCase {
 
     func testLiveBarsGlideWithTimeRatherThanJump() {
         var readings = WaveformReadings(endingAt: 0)
-        for k in 1...64 { readings.append(Float(k % 5) / 5, at: Double(k) * WaveformReadings.interval) }
+        for k in 1...WaveformReadings.count { readings.append(Float(k % 5) / 5, at: Double(k) * WaveformReadings.interval) }
         let now = readings.newestAt
         let before = WaveformShape.bars(.live, readings: readings, at: now, width: 190)
         let later = WaveformShape.bars(.live, readings: readings, at: now + WaveformReadings.interval / 4, width: 190)
@@ -58,7 +82,7 @@ final class SharedPresentationTests: XCTestCase {
 
     func testTranscribingHoldsTheTakesOwnShape() {
         var readings = WaveformReadings()
-        for k in 1...64 { readings.append(Float(k % 8) / 8, at: Double(k) * WaveformReadings.interval) }
+        for k in 1...WaveformReadings.count { readings.append(Float(k % 8) / 8, at: Double(k) * WaveformReadings.interval) }
         let held = WaveformShape.bars(.held, readings: readings, at: readings.newestAt, width: 140)
         let sweep = WaveformShape.bars(.sweep(elapsed: 0.7), readings: readings, at: readings.newestAt, width: 140)
         XCTAssertEqual(held.map(\.height), sweep.map(\.height), "the sweep only lights the held bars")
@@ -68,7 +92,7 @@ final class SharedPresentationTests: XCTestCase {
 
     func testATakeThatHeardNothingIsADottedLineNotAMadeUpShape() {
         var silent = WaveformReadings()
-        for k in 1...64 { silent.append(0.01, at: Double(k) * WaveformReadings.interval) }
+        for k in 1...WaveformReadings.count { silent.append(0.01, at: Double(k) * WaveformReadings.interval) }
         for mode in [WaveformShape.Mode.held, .sweep(elapsed: 0.4), .rest] {
             let bars = WaveformShape.bars(mode, readings: silent, at: silent.newestAt, width: 120)
             XCTAssertFalse(bars.isEmpty)
@@ -82,8 +106,8 @@ final class SharedPresentationTests: XCTestCase {
         XCTAssertEqual(StartingCue.holdAfterLive(shownFor: 1.7), 0)
     }
 
-    func testSavedReadingsComeBackAsSixtyFour() throws {
-        let short = try JSONDecoder().decode(WaveformReadings.self, from: Data(#"{"values":[0.5,0.25]}"#.utf8))
+    func testSavedReadingsComeBackAsAFullSet() throws {
+        let short = try JSONDecoder().decode(WaveformReadings.self, from: Data(#"{"values":[0.5,0.25]}"#.utf8))  // a take saved with fewer readings
         XCTAssertEqual(short.values.count, WaveformReadings.count)
         XCTAssertEqual(short.values.suffix(2), [0.5, 0.25])
         var empty = try JSONDecoder().decode(WaveformReadings.self, from: Data(#"{"values":[]}"#.utf8))

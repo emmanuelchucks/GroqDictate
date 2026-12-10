@@ -25,8 +25,11 @@ public struct LoudnessScale: Sendable {
 /// (a rise shows at once, a fall settles over `fallTime`), and stamped with
 /// the time its interval ended, so the bars can be placed by time.
 public struct WaveformReadings: Equatable, Codable, Sendable {
-    public static let count = 64
-    /// 20 readings a second; 64 of them span about 3 seconds.
+    /// More than the widest waveform shows (about 300 pt is 90 bars), plus the
+    /// readings still behind `displayLag` and a buffer's worth arriving at once,
+    /// so the oldest drop out past the left edge rather than inside it.
+    public static let count = 128
+    /// 20 readings a second.
     public static let interval: TimeInterval = 0.05
     /// Live bars are drawn this far behind now, so there's always a reading to
     /// glide into: the Mac's audio arrives every 128 ms, the keyboard's every 85 ms.
