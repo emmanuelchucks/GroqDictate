@@ -1,3 +1,4 @@
+import AVFoundation
 import GroqDictateCore
 import UIKit
 import UserNotifications
@@ -53,7 +54,7 @@ final class KeyboardDictation: ObservableObject {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }()
-    private let take = KeyboardDictation.directory.appendingPathComponent("take.flac")
+    private let take = KeyboardDictation.directory.appendingPathComponent("take.aac")
     /// The take's readings, length and whether Retry can help, so a take
     /// reopened later keeps its shape and its answer.
     private let takeInfo = KeyboardDictation.directory.appendingPathComponent("take.json")
@@ -71,6 +72,7 @@ final class KeyboardDictation: ObservableObject {
     private var failureOffersRetry = true
     private var takeBeganAfter: String?
     private var stoppedByLeaving = false
+    private var takeInfoSavedAt: TimeInterval = 0
 
     private struct TakeInfo: Codable {
         var readings: WaveformReadings
@@ -275,7 +277,14 @@ final class KeyboardDictation: ObservableObject {
         stoppedByLeaving = false
         // WebKit hands over the raw mic with no gain control, hence its own scale.
         microphone.onAudio = { [weak self] samples, sampleRate in
-            self?.readings.append(samples: samples, sampleRate: sampleRate, endingAt: ProcessInfo.processInfo.systemUptime, scale: .webKitMic)
+            guard let self else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            readings.append(samples: samples, sampleRate: sampleRate, endingAt: now, scale: .webKitMic)
+            // iOS can end the keyboard mid-take without warning; what's saved here is what reopening finds.
+            if now - takeInfoSavedAt >= 1 {
+                takeInfoSavedAt = now
+                saveTakeInfo(cutOffIfFound: true)
+            }
         }
         do {
             try await microphone.start(writingTo: take)
@@ -307,10 +316,11 @@ final class KeyboardDictation: ObservableObject {
         }
     }
 
-    private func saveTakeInfo(failure: String? = nil) {
+    /// `cutOffIfFound`: saved mid-take, so a take found with this info was ended by leaving.
+    private func saveTakeInfo(failure: String? = nil, cutOffIfFound: Bool = false) {
         let info = TakeInfo(
             readings: readings, duration: takeDuration ?? 0, offersRetry: failureOffersRetry, failure: failure,
-            beganAfter: takeBeganAfter, stoppedByLeaving: stoppedByLeaving
+            beganAfter: takeBeganAfter, stoppedByLeaving: stoppedByLeaving || cutOffIfFound
         )
         try? JSONEncoder().encode(info).write(to: takeInfo, options: .atomic)
     }
@@ -328,11 +338,17 @@ final class KeyboardDictation: ObservableObject {
             return IOSAppStrings.Recording.notTranscribed
         }
         readings = info.readings
-        takeDuration = info.duration > 0 ? info.duration : nil
+        takeDuration = info.duration > 0 ? info.duration : Self.length(of: take)
         failureOffersRetry = info.offersRetry
         takeBeganAfter = info.beganAfter
         stoppedByLeaving = info.stoppedByLeaving ?? false
         return info.failure ?? IOSAppStrings.Recording.notTranscribed
+    }
+
+    /// The length of a take whose keyboard ended before it could note it.
+    private static func length(of url: URL) -> TimeInterval? {
+        guard let file = try? AVAudioFile(forReading: url), file.length > 0 else { return nil }
+        return Double(file.length) / file.processingFormat.sampleRate
     }
 
     private func deleteTake() {

@@ -1,8 +1,12 @@
 import AVFoundation
+import GroqDictateCore
 import WebKit
 
 /// Records the microphone through WebKit, the one path iOS leaves open to a
-/// keyboard, and writes it as 16 kHz mono FLAC.
+/// keyboard, and writes it as 16 kHz mono raw AAC (ADTS) at the upload
+/// bitrate. Each ADTS frame stands alone, so a take stays readable when iOS
+/// ends the keyboard before the file is closed (as it does when you leave
+/// mid-take and come back in another app); a FLAC file cut off that way can't be read.
 @MainActor
 final class WebMicrophone: NSObject {
     enum MicError: Error {
@@ -47,9 +51,10 @@ final class WebMicrophone: NSObject {
             throw MicError.unavailable
         }
         let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatFLAC,
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
             AVSampleRateKey: 16_000,
             AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: UploadAudio.bitRate,
         ]
         do {
             file = try AVAudioFile(forWriting: url, settings: settings)
