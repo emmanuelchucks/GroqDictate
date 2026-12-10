@@ -116,6 +116,10 @@ Judge Mac UI on the pixels the Mac it lives on really draws: a 1920×1080 monito
 6. Allow Accessibility but deny **PostEvent** when prompted.
 7. Confirm GroqDictate keeps the transcript in the clipboard and shows the auto-paste-denied notice.
 
+### Right ⌘ during a Call Assist call
+
+On the Mac, after installing: `bash scripts/verify/call-assist-right-command.sh`. It posts real Right `⌘` and `Esc` events with and without a test `call-active.pid` and checks that the key reaches other apps only during a call, and that a press outside a call starts dictation (then cancelled). macOS drops events posted from an SSH session, so it runs itself in a Ghostty window for about 10 seconds. It refuses (exit 2) while GroqDictate isn't idle, the keyboard or mouse was used in the last 30 seconds, or a real call is live; loop it until it runs.
+
 ### Protected-context sanity
 
 1. Put focus in a password field or another Secure Input context.
