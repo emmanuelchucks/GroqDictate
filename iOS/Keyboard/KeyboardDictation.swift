@@ -1,8 +1,10 @@
 import GroqDictateCore
 import UIKit
+import UserNotifications
 
 /// One take at a time: record, transcribe, insert at the cursor. A take that
-/// wasn't inserted stays on disk until Retry inserts it or a new take replaces it.
+/// wasn't inserted stays on disk and is transcribed again each time the
+/// keyboard reopens, until it goes in or a new take replaces it.
 ///
 /// Every tap changes `phase` at once; the mic and the take's files are then
 /// worked on one step at a time, in the order asked (`step`), and a take that
@@ -18,6 +20,9 @@ final class KeyboardDictation: ObservableObject {
         case noSpeech
         /// Cancelled while recording; Undo keeps it for `TakeTiming.undoWindow`.
         case discarded
+        /// Transcribed after the keyboard reopened somewhere other than where the
+        /// take began: one tap puts it in (it's on the clipboard too).
+        case readyToInsert(String)
         case failed(String)
         case blocked(String)
     }
@@ -31,6 +36,10 @@ final class KeyboardDictation: ObservableObject {
     @Published private(set) var takeDuration: TimeInterval?
     /// The last dictation inserted, while it can still be taken back.
     @Published private(set) var lastInserted: String?
+    /// Why a take is being finished now rather than when it stopped, for the status line.
+    @Published private(set) var resumeNote: String?
+    /// The text before the cursor, to tell whether a reopened keyboard is back where the take began.
+    var textBeforeCursor: () -> String? = { nil }
     /// Deletes `text` if it is still right before the cursor.
     var removeBeforeCursor: (String) -> Bool = { _ in false }
     let microphone = WebMicrophone()
@@ -60,12 +69,16 @@ final class KeyboardDictation: ObservableObject {
     private var startingCaptionShownAt: TimeInterval?
     /// A failure Retry can't help with (the audio can't be read) offers none.
     private var failureOffersRetry = true
+    private var takeBeganAfter: String?
+    private var stoppedByLeaving = false
 
     private struct TakeInfo: Codable {
         var readings: WaveformReadings
         var duration: TimeInterval
         var offersRetry: Bool
         var failure: String?
+        var beganAfter: String?
+        var stoppedByLeaving: Bool?
     }
 
     var canRetry: Bool {
@@ -73,12 +86,14 @@ final class KeyboardDictation: ObservableObject {
         return false
     }
 
-    /// Settles to what the keyboard can do now each time it's shown.
+    /// Settles to what the keyboard can do now each time it's shown, and
+    /// finishes a take left on disk: one stopped by leaving the keyboard, or
+    /// one whose upload failed in a way Retry can help.
     func appear() {
         switch phase {
-        case .starting, .recording, .transcribing, .failed, .discarded:
+        case .starting, .recording, .transcribing, .discarded, .readyToInsert:
             return
-        case .ready, .inserted, .noSpeech, .blocked:
+        case .ready, .inserted, .noSpeech, .blocked, .failed:
             break
         }
         if !hasFullAccess() {
@@ -86,13 +101,25 @@ final class KeyboardDictation: ObservableObject {
         } else if apiKey.isEmpty {
             phase = .blocked(KeyboardStrings.needsKey)
         } else {
-            phase = .ready
+            if case .failed = phase {} else { phase = .ready }
             // After any step still finishing an earlier take, which may delete it.
             step { dictation in
-                guard dictation.phase == .ready,
-                      FileManager.default.fileExists(atPath: dictation.take.path)
-                else { return }
-                dictation.phase = .failed(dictation.restoreTakeInfo())
+                switch dictation.phase {
+                case .ready, .failed: break
+                default: return
+                }
+                guard FileManager.default.fileExists(atPath: dictation.take.path) else {
+                    dictation.phase = .ready
+                    return
+                }
+                let message = dictation.restoreTakeInfo()
+                guard dictation.failureOffersRetry else {
+                    dictation.phase = .failed(message)
+                    return
+                }
+                dictation.resumeNote = dictation.stoppedByLeaving ? KeyboardStrings.stoppedWhenYouLeft : nil
+                dictation.phase = .transcribing
+                dictation.transcription = Task { await dictation.transcribe(resumed: true) }
             }
         }
     }
@@ -108,8 +135,10 @@ final class KeyboardDictation: ObservableObject {
             phase = .ready
         case .recording(let since):
             failureOffersRetry = true
+            stoppedByLeaving = true
             phase = .failed(IOSAppStrings.Recording.notTranscribed)
             stopMicrophone(startedAt: since)
+            Self.tellStoppedByLeaving()
         case .discarded:
             discardExpiry?.cancel()
             phase = .ready
@@ -124,8 +153,9 @@ final class KeyboardDictation: ObservableObject {
 
     func toggle() {
         switch phase {
-        case .ready, .inserted, .noSpeech, .discarded, .failed:
+        case .ready, .inserted, .noSpeech, .discarded, .failed, .readyToInsert:
             settleTask?.cancel()
+            resumeNote = nil
             discardExpiry?.cancel()
             takeNumber += 1
             let number = takeNumber
@@ -184,6 +214,14 @@ final class KeyboardDictation: ObservableObject {
         }
     }
 
+    /// Puts a take finished after reopening in at the cursor.
+    func insertWaiting() {
+        guard case .readyToInsert(let text) = phase else { return }
+        lastInserted = insert(text)
+        resumeNote = nil
+        settle(after: .inserted)
+    }
+
     func undoLastInsert() {
         guard let lastInserted, removeBeforeCursor(lastInserted) else { return }
         self.lastInserted = nil
@@ -233,6 +271,8 @@ final class KeyboardDictation: ObservableObject {
         deleteTake()
         readings = WaveformReadings(endingAt: ProcessInfo.processInfo.systemUptime)
         takeDuration = nil
+        takeBeganAfter = textBeforeCursor()
+        stoppedByLeaving = false
         // WebKit hands over the raw mic with no gain control, hence its own scale.
         microphone.onAudio = { [weak self] samples, sampleRate in
             self?.readings.append(samples: samples, sampleRate: sampleRate, endingAt: ProcessInfo.processInfo.systemUptime, scale: .webKitMic)
@@ -268,7 +308,10 @@ final class KeyboardDictation: ObservableObject {
     }
 
     private func saveTakeInfo(failure: String? = nil) {
-        let info = TakeInfo(readings: readings, duration: takeDuration ?? 0, offersRetry: failureOffersRetry, failure: failure)
+        let info = TakeInfo(
+            readings: readings, duration: takeDuration ?? 0, offersRetry: failureOffersRetry, failure: failure,
+            beganAfter: takeBeganAfter, stoppedByLeaving: stoppedByLeaving
+        )
         try? JSONEncoder().encode(info).write(to: takeInfo, options: .atomic)
     }
 
@@ -280,11 +323,15 @@ final class KeyboardDictation: ObservableObject {
             readings = WaveformReadings()
             takeDuration = nil
             failureOffersRetry = true
+            takeBeganAfter = nil
+            stoppedByLeaving = false
             return IOSAppStrings.Recording.notTranscribed
         }
         readings = info.readings
         takeDuration = info.duration > 0 ? info.duration : nil
         failureOffersRetry = info.offersRetry
+        takeBeganAfter = info.beganAfter
+        stoppedByLeaving = info.stoppedByLeaving ?? false
         return info.failure ?? IOSAppStrings.Recording.notTranscribed
     }
 
@@ -315,7 +362,10 @@ final class KeyboardDictation: ObservableObject {
 
     // MARK: Transcription
 
-    private func transcribe() async {
+    /// `resumed`: finishing a take after the keyboard reopened, when the cursor
+    /// may be somewhere else; it goes straight in only if the text before the
+    /// cursor is what it was when the take began.
+    private func transcribe(resumed: Bool = false) async {
         phase = .transcribing
         let key = apiKey
         let client = client
@@ -331,8 +381,13 @@ final class KeyboardDictation: ObservableObject {
                 settle(after: .noSpeech)
                 return
             }
-            lastInserted = insert(fixed)
             UIPasteboard.general.string = fixed
+            if resumed, textBeforeCursor() != takeBeganAfter {
+                phase = .readyToInsert(fixed)
+                return
+            }
+            lastInserted = insert(fixed)
+            resumeNote = nil
             settle(after: .inserted)
         } catch where Task.isCancelled {
             fail(IOSAppStrings.Recording.notTranscribed, offersRetry: true)
@@ -345,13 +400,26 @@ final class KeyboardDictation: ObservableObject {
     }
 
     private func fail(_ message: String, offersRetry: Bool) {
+        resumeNote = nil
         failureOffersRetry = offersRetry
         saveTakeInfo(failure: offersRetry ? nil : message)
         phase = .failed(message)
     }
 
+    /// iOS ends a keyboard's mic when the keyboard closes; this says so at
+    /// once, where the user is, using the app's notification permission.
+    private static func tellStoppedByLeaving() {
+        let content = UNMutableNotificationContent()
+        content.title = KeyboardStrings.stoppedTitle
+        content.body = KeyboardStrings.stoppedBody
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "keyboard-stopped", content: content, trigger: nil)
+        )
+    }
+
     /// A result shows for a moment, then the keyboard is ready again.
     private func settle(after result: Phase) {
+        resumeNote = nil
         phase = result
         settleTask = Task {
             try? await Task.sleep(for: .seconds(TakeTiming.resultShownOnPhone))
@@ -365,4 +433,9 @@ enum KeyboardStrings {
     static let needsFullAccess = "Turn on Allow Full Access for GroqDictate in Settings › General › Keyboard"
     static let needsKey = "Add your Groq API key in the GroqDictate app"
     static let inserted = "Inserted"
+    static let insert = "Insert"
+    static let readyToInsert = "Ready to insert"
+    static let stoppedWhenYouLeft = "Stopped when you left"
+    static let stoppedTitle = "Dictation stopped"
+    static let stoppedBody = "The keyboard records only while it's open. What you said is saved."
 }

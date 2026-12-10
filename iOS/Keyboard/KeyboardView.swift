@@ -109,6 +109,12 @@ struct KeyboardView: View {
                 )
                 .accessibilityLabel(IOSAppStrings.Transcription.retry)
             }
+        } else if case .readyToInsert = dictation.phase {
+            SlotPill(
+                title: KeyboardStrings.insert, systemImage: "text.insert",
+                prominent: true, isDisabled: false, action: dictation.insertWaiting
+            )
+            .accessibilityLabel("Insert the dictation")
         } else if dictation.phase == .discarded {
             SlotPill(
                 title: IOSAppStrings.Recording.undo, systemImage: "arrow.uturn.backward",
@@ -140,7 +146,7 @@ struct KeyboardView: View {
         switch dictation.phase {
         case .blocked(let message):
             blockedReadout(message: message)
-        case .ready, .starting, .recording, .transcribing, .inserted, .noSpeech, .discarded, .failed:
+        case .ready, .starting, .recording, .transcribing, .inserted, .noSpeech, .discarded, .readyToInsert, .failed:
             instrumentReadout
         }
     }
@@ -188,7 +194,7 @@ struct KeyboardView: View {
                     .foregroundStyle(Color(uiColor: .label))
             }
 
-        case .transcribing, .inserted, .noSpeech, .discarded, .failed:
+        case .transcribing, .inserted, .noSpeech, .discarded, .readyToInsert, .failed:
             Text(DurationFormatting.format(dictation.takeDuration ?? 0))
                 .font(Self.timerFont)
                 .monospacedDigit()
@@ -222,7 +228,7 @@ struct KeyboardView: View {
                 .foregroundStyle(EmberTheme.live)
 
         case .transcribing:
-            Text(IOSAppStrings.Recording.transcribing)
+            Text(dictation.resumeNote ?? IOSAppStrings.Recording.transcribing)
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(Color(uiColor: .secondaryLabel))
 
@@ -237,6 +243,11 @@ struct KeyboardView: View {
 
         case .noSpeech:
             Text(SharedStrings.noSpeech)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(Color(uiColor: .label))
+
+        case .readyToInsert:
+            Text(dictation.resumeNote ?? KeyboardStrings.readyToInsert)
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(Color(uiColor: .label))
 
@@ -296,7 +307,7 @@ struct KeyboardView: View {
         case .ready, .starting, .blocked: return .rest
         case .recording: return .live
         case .transcribing: return .sweep
-        case .inserted, .noSpeech, .discarded, .failed: return .held
+        case .inserted, .noSpeech, .discarded, .readyToInsert, .failed: return .held
         }
     }
 
@@ -304,7 +315,7 @@ struct KeyboardView: View {
         switch dictation.phase {
         case .starting, .recording, .transcribing:
             return true
-        case .ready, .inserted, .noSpeech, .discarded, .failed, .blocked:
+        case .ready, .inserted, .noSpeech, .discarded, .readyToInsert, .failed, .blocked:
             return false
         }
     }
@@ -313,7 +324,7 @@ struct KeyboardView: View {
         switch dictation.phase {
         case .starting, .recording:
             return true
-        case .ready, .transcribing, .inserted, .noSpeech, .discarded, .failed, .blocked:
+        case .ready, .transcribing, .inserted, .noSpeech, .discarded, .readyToInsert, .failed, .blocked:
             return false
         }
     }
@@ -323,14 +334,14 @@ struct KeyboardView: View {
         switch dictation.phase {
         case .ready, .inserted:
             return true
-        case .starting, .recording, .transcribing, .noSpeech, .discarded, .failed, .blocked:
+        case .starting, .recording, .transcribing, .noSpeech, .discarded, .readyToInsert, .failed, .blocked:
             return false
         }
     }
 
     private var isRecordEnabled: Bool {
         switch dictation.phase {
-        case .ready, .recording, .inserted, .noSpeech, .discarded, .failed:
+        case .ready, .recording, .inserted, .noSpeech, .discarded, .readyToInsert, .failed:
             return true
         case .starting, .transcribing, .blocked:
             return false
@@ -406,7 +417,7 @@ private struct RecordDiscFace: View {
                     .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)
                 EmberMark(color: Color(uiColor: .quaternaryLabel))
 
-            case .ready, .inserted, .noSpeech, .discarded, .failed:
+            case .ready, .inserted, .noSpeech, .discarded, .readyToInsert, .failed:
                 Circle()
                     .fill(ConsolePalette.surfaceFill)
                     .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)

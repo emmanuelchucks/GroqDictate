@@ -12,6 +12,7 @@ final class KeyboardViewController: UIInputViewController {
             textDocumentProxy.insertText(spaced)
             return spaced
         }
+        dictation.textBeforeCursor = { [unowned self] in textDocumentProxy.documentContextBeforeInput }
         dictation.removeBeforeCursor = { [unowned self] text in
             guard textDocumentProxy.documentContextBeforeInput?.hasSuffix(text) == true else { return false }
             for _ in text { textDocumentProxy.deleteBackward() }
