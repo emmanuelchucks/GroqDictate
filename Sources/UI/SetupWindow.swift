@@ -219,9 +219,15 @@ private struct SetupForm: View {
                         HStack(spacing: 10) {
                             LevelBar(level: model.level)
                                 .frame(width: Self.trackWidth, height: 4)
-                            Button(model.isTestingMic ? AppStrings.Setup.stopMicTest : AppStrings.Setup.testMic,
-                                   action: toggleMicTest)
-                                .disabled(!model.canTestMic)
+                            Button(action: toggleMicTest) {
+                                // As wide as the wider title, so the bar doesn't shift on a tap.
+                                ZStack {
+                                    Text(AppStrings.Setup.testMic).hidden()
+                                    Text(AppStrings.Setup.stopMicTest).hidden()
+                                    Text(model.isTestingMic ? AppStrings.Setup.stopMicTest : AppStrings.Setup.testMic)
+                                }
+                            }
+                            .disabled(!model.canTestMic)
                         }
                     }
                     Picker(AppStrings.Setup.keepAudioLabel, selection: $model.retention) {
@@ -455,16 +461,16 @@ final class SetupWindow: NSWindow, NSWindowDelegate {
         }
         if needs != form.permissionNeeds { form.permissionNeeds = needs }
 
-        let canTest = snapshot.microphone == .authorized && enableLiveMicPreview
         #if DEBUG
-        if let qaMeterLevel {
-            stopLiveMicPreview()
-            form.level = Double(qaMeterLevel)
-            form.isTestingMic = true
-            form.canTestMic = true
+        // QA renders show the Level row as he'd see it, testing when given a level, without a mic.
+        if qaPermissionSnapshot != nil {
+            form.canTestMic = snapshot.microphone == .authorized
+            form.isTestingMic = qaMeterLevel != nil
+            form.level = Double(qaMeterLevel ?? 0)
             return
         }
         #endif
+        let canTest = snapshot.microphone == .authorized && enableLiveMicPreview
         if form.canTestMic != canTest { form.canTestMic = canTest }
         if !canTest { stopLiveMicPreview() }
     }
@@ -485,7 +491,7 @@ final class SetupWindow: NSWindow, NSWindowDelegate {
 
     private func startLiveMicPreviewIfAllowed() {
         #if DEBUG
-        if qaMeterLevel != nil { return }
+        if qaPermissionSnapshot != nil { return }
         #endif
         guard enableLiveMicPreview else { return }
         guard permissionService.preflight().microphone == .authorized else {

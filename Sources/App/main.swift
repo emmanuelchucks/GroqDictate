@@ -614,7 +614,7 @@ private enum QARenderRunner {
     /// Keeps Settings open behind every other window, without activating, so
     /// its real on-screen pixels can be captured by window id (SwiftUI's own
     /// drawing differs from an offscreen render at 1x).
-    static func holdSettingsWindow(dark: Bool, needsPermission: Bool, seconds: TimeInterval) {
+    static func holdSettingsWindow(dark: Bool, needsPermission: Bool, testing: Bool, seconds: TimeInterval) {
         let granted = PermissionService.Snapshot(
             microphone: .authorized, accessibility: .trusted, listenEvent: .granted, postEvent: .granted
         )
@@ -622,7 +622,7 @@ private enum QARenderRunner {
             microphone: .authorized, accessibility: .trusted, listenEvent: .granted, postEvent: .denied
         )
         let win = SetupWindow(configurationController: makeQAController(), enableLiveMicPreview: false)
-        win.applyQAOverrides(permissions: needsPermission ? retoggle : granted, meterLevel: 0.62)
+        win.applyQAOverrides(permissions: needsPermission ? retoggle : granted, meterLevel: testing ? 0.62 : nil)
         win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         win.level = .normal
         win.orderBack(nil)
@@ -760,6 +760,7 @@ if args.count >= 2, args[1] == "--qa-window" {
     QARenderRunner.holdSettingsWindow(
         dark: !args.contains("light"),
         needsPermission: args.contains("permission"),
+        testing: args.contains("testing"),
         seconds: 45
     )
     exit(0)
