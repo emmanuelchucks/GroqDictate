@@ -1,6 +1,6 @@
 #!/bin/bash
 # On the Mac: checks the installed GroqDictate uses the mic in Settings only while Test is on
-# (`settings-mic.swift`). It shows Settings and steals focus for ~10 s, from a Ghostty window
+# (`settings-mic.swift`), by the orange dot in the menu bar. It shows Settings and steals focus for ~10 s, from a Ghostty window
 # (Accessibility-trusted) since macOS ignores AX actions from an SSH session, so it refuses
 # while he's dictating, typing, or on a Call Assist call.
 set -euo pipefail
@@ -21,10 +21,12 @@ case "$state" in
     *) echo "refused: GroqDictate is not idle (${state#*:})"; exit 2 ;;
 esac
 pid=$(pgrep -x GroqDictate) || { echo "refused: GroqDictate isn't running"; exit 2; }
+crops="${TMPDIR:-/tmp}/groqdictate-settings-mic"
+rm -rf "$crops"; mkdir -p "$crops"
 
 cat > "$work/run" <<RUN
 #!/bin/bash
-"$work/probe" $pid > "$work/out" 2>&1
+"$work/probe" $pid "$crops" > "$work/out" 2>&1
 echo \$? > "$work/status"
 RUN
 chmod +x "$work/run"
@@ -35,5 +37,6 @@ for _ in $(seq 1 60); do [ -s "$work/status" ] && break; sleep 1; done
 sleep 1
 for p in $(comm -13 <(echo "$before") <(pgrep -x ghostty | sort || true)); do kill "$p"; done
 cat "$work/out" 2>/dev/null || true
+echo "menu bar strips: $crops"
 [ -s "$work/status" ] || { echo "FAIL: probe did not finish"; exit 1; }
 exit "$(cat "$work/status")"
