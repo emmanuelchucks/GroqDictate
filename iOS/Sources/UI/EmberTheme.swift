@@ -52,22 +52,27 @@ struct HairlineWaveform: View {
     }
 
     let mode: Mode
-    let readings: [Float]
+    let readings: WaveformReadings
     @State private var sweepStartedAt = Date()
+    /// The moment the live bars stopped at, so the held take stays exactly where it was.
+    @State private var frozenAt: TimeInterval?
     /// The Canvas gets plain colours resolved here: given the dynamic colours
     /// themselves, it drew nothing in light mode inside some keyboard hosts
     /// (Reminders' New Reminder sheet on iOS 18).
     @Environment(\.self) private var environment
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        TimelineView(.animation(paused: mode != .sweep)) { timeline in
+        TimelineView(.animation(paused: mode != .live && mode != .sweep)) { timeline in
             let sweepElapsed = max(0, timeline.date.timeIntervalSince(sweepStartedAt))
             Canvas { context, size in
                 draw(in: &context, size: size, sweepElapsed: sweepElapsed)
             }
         }
-        .onChange(of: mode) { _, newMode in
+        .onChange(of: mode) { oldMode, newMode in
             if newMode == .sweep { sweepStartedAt = Date() }
+            if oldMode == .live { frozenAt = ProcessInfo.processInfo.systemUptime - WaveformReadings.displayLag }
+            if newMode == .live { frozenAt = nil }
         }
         .accessibilityHidden(true)
     }
@@ -81,18 +86,23 @@ struct HairlineWaveform: View {
         case .sweep: shapeMode = .sweep(elapsed: sweepElapsed)
         case .held: shapeMode = .held
         }
+        let time = mode == .live
+            ? ProcessInfo.processInfo.systemUptime - WaveformReadings.displayLag
+            : frozenAt ?? readings.newestAt
         let stroke = CGFloat(WaveformShape.strokeWidth)
-        let count = WaveformShape.barCount(width: size.width)
-        let bars = WaveformShape.bars(shapeMode, readings: readings, count: count)
-        let pitch = count > 1 ? (size.width - stroke) / CGFloat(count - 1) : 0
+        let bars = WaveformShape.bars(
+            shapeMode, readings: readings, at: time, width: size.width,
+            pitch: WaveformShape.pitch(onScale: displayScale)
+        )
         let midY = size.height / 2
         let maxHalf = (size.height - stroke) / 2
         let ink = Color(EmberTheme.ink.resolve(in: environment))
         let live = Color(EmberTheme.live.resolve(in: environment))
         let style = StrokeStyle(lineWidth: stroke, lineCap: .round)
 
-        for (index, bar) in bars.enumerated() {
-            let x = stroke / 2 + CGFloat(index) * pitch
+        // Whole device pixels: a gliding bar between pixels changes brightness as it moves.
+        for bar in bars {
+            let x = (CGFloat(bar.x) * displayScale).rounded() / displayScale
             let color = (bar.isLive ? live : ink).opacity(bar.opacity)
             if bar.height == 0 {
                 let dot = CGRect(x: x - stroke / 2, y: midY - stroke / 2, width: stroke, height: stroke)

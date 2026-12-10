@@ -87,7 +87,7 @@ struct RecorderDock: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: DockMetrics.rowHeight, alignment: .top)
 
-                HairlineWaveform(mode: reading.wave, readings: levels.readings.values)
+                HairlineWaveform(mode: reading.wave, readings: levels.readings)
                     .frame(height: DockMetrics.waveHeight)
 
                 statusRow(reading)

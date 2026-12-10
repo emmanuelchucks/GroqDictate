@@ -152,7 +152,7 @@ struct KeyboardView: View {
 
             Spacer(minLength: 0)
 
-            HairlineWaveform(mode: waveMode, readings: dictation.readings.values)
+            HairlineWaveform(mode: waveMode, readings: dictation.readings)
             .frame(maxWidth: .infinity)
             .frame(height: 38)
 

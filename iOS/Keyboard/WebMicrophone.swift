@@ -1,5 +1,4 @@
 import AVFoundation
-import GroqDictateCore
 import WebKit
 
 /// Records the microphone through WebKit, the one path iOS leaves open to a
@@ -16,8 +15,8 @@ final class WebMicrophone: NSObject {
     private var converter: AVAudioConverter?
     private var inputFormat: AVAudioFormat?
     private let outputFormat = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
-    /// Loudness of each chunk as it arrives, 0 (silence) to 1.
-    var onLevel: (Float) -> Void = { _ in }
+    /// Each chunk of raw mic audio as it arrives, with its sample rate.
+    var onAudio: (UnsafeBufferPointer<Int16>, Double) -> Void = { _, _ in }
 
     override init() {
         let configuration = WKWebViewConfiguration()
@@ -82,21 +81,8 @@ final class WebMicrophone: NSObject {
         data.withUnsafeBytes { raw in
             buffer.int16ChannelData![0].update(from: raw.bindMemory(to: Int16.self).baseAddress!, count: Int(buffer.frameLength))
         }
-        onLevel(Self.level(of: buffer))
+        onAudio(UnsafeBufferPointer(start: buffer.int16ChannelData![0], count: Int(buffer.frameLength)), inputFormat.sampleRate)
         convert(buffer)
-    }
-
-    /// WebKit hands over the raw mic with no gain control: on the XR a quiet
-    /// room reads about -74 dBFS and speech from a speaker on the desk -60 to
-    /// -53, which the app's scale drew flat, hence `LoudnessScale.webKitMic`.
-    private static func level(of buffer: AVAudioPCMBuffer) -> Float {
-        let samples = UnsafeBufferPointer(start: buffer.int16ChannelData![0], count: Int(buffer.frameLength))
-        guard !samples.isEmpty else { return 0 }
-        let meanSquare = samples.reduce(Float(0)) { sum, sample in
-            let value = Float(sample) / 32768
-            return sum + value * value
-        } / Float(samples.count)
-        return LoudnessScale.webKitMic.level(rms: meanSquare.squareRoot())
     }
 
     /// Resamples to 16 kHz; nil drains what the converter still holds.

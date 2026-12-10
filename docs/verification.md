@@ -66,7 +66,7 @@ Run these on the physical target before treating the iPhone app as reliable:
 9a. Cancel while recording: a take under 10 seconds goes straight back to Ready with no row; a longer one shows Discarded with Undo, its row hidden, and is gone 5 seconds later; a longer one with Undo transcribes and copies as Stop would.
 10. Keyboard: in another app's text field, dictate with the GroqDictate keyboard and confirm the text is inserted at the cursor (with a space after an existing word) and on the clipboard; close the keyboard mid-take and confirm it reopens with the take's waveform, length and Retry, which inserts the take; Cancel on a take under 10 seconds goes straight back to Ready, and on a longer one shows Discarded with Undo, which inserts it, or is gone 5 seconds later; Undo right after an insert removes exactly what went in; a silent take shows "No speech detected" with no Retry.
 11. Human-review the compact UI, waveform branding, copy tone, and recording-state clarity. A simulator has no microphone: a Debug build launched with `-qa-recorder ready|starting|recording|paused|resuming|transcribing|copied|nospeech|failed|discarded` shows that recorder state for screenshots.
-12. On the iPhone, the Mac and in the keyboard: a quick start goes from Ready straight to Recording with no "Starting…" frame, Transcribing holds the take's own bars (not a fixed shape) under the passing light, and the bars move with speech at the same pace on all three.
+12. On the iPhone, the Mac and in the keyboard: a quick start goes from Ready straight to Recording with no "Starting…" frame, Transcribing holds the take's own bars (not a fixed shape) under the passing light, and the bars glide with speech, evenly spaced and crisp, at the same pace on all three; one bar never hops a whole place at a time.
 
 ## macOS manual checks
 
@@ -92,6 +92,7 @@ Judge Mac UI on the pixels the Mac it lives on really draws: a 1920×1080 monito
 
 - Settings: a Debug build run as `GroqDictate --qa-window [light] [permission]` holds the window with sample values behind every other window for 45 seconds without activating; capture it by window id (`cua-driver get_window_state`), which returns the real on-screen pixels. Compare it with System Settings captured the same way.
 - Panel: `GroqDictate --qa-render <dir> 1x` draws each panel state at 1x and puts nothing on screen. Without `1x` it renders panel, Settings and menus at 2x and briefly shows windows.
+- Panel motion: `GroqDictate --qa-motion <dir> <pcm>` draws the live waveform 60 times a second into numbered PNGs, fed 128 ms buffers of a 16 kHz mono 16-bit recording on the recorder's schedule (`ffmpeg -i take.m4a -ac 1 -ar 16000 -f s16le take.raw` makes one). Watch them as a 60 fps video before shipping any change to how the waveform moves; still frames don't show stepping or shimmer.
 - The build you look at must carry the same SDK stamp as the installed app (`otool -l <binary> | grep -A4 LC_BUILD_VERSION`, `sdk 27.2` today). macOS draws an app stamped with an SDK older than 26 in the previous style (outlined, small-radius form sections), so a wrongly stamped check build shows a window he will never see. `xcodebuild` stamps Xcode's SDK for Debug and Release alike; a SwiftPM build stamps the deployment target instead.
 
 ### Settings

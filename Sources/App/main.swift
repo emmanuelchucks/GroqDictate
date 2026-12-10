@@ -413,6 +413,36 @@ private enum QARenderRunner {
     /// Mac mini's is 1920×1080 at 1x), where a half-point line can vanish. It
     /// renders the panel only and puts nothing on screen; Settings at 1x is
     /// `--qa-window`, because SwiftUI's on-screen drawing differs from this.
+    /// The live waveform as the panel draws it 60 times a second, fed 128 ms
+    /// buffers of real audio (`pcmFile`: 16 kHz mono 16-bit, little-endian) on
+    /// the recorder's schedule, as numbered PNGs: its motion, judged without
+    /// putting anything on screen.
+    static func renderMotion(to dir: URL, pcmFile: URL, seconds: Double = 5) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let data = (try? Data(contentsOf: pcmFile)) ?? Data()
+        let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        let bufferFrames = 2048
+        let bars = WaveformBarsView(frame: NSRect(x: 0, y: 0, width: 190, height: 34))
+        bars.reset(mode: .recording)
+        var readings = WaveformReadings(endingAt: 0)
+        var delivered = 0
+        for frame in 0..<Int(seconds * 60) {
+            let now = Double(frame) / 60
+            while (delivered + 1) * bufferFrames <= samples.count, Double((delivered + 1) * bufferFrames) / 16_000 <= now {
+                let start = delivered * bufferFrames
+                samples[start..<start + bufferFrames].withUnsafeBufferPointer {
+                    readings.append(samples: $0, sampleRate: 16_000, endingAt: Double(start + bufferFrames) / 16_000, scale: .mic)
+                }
+                delivered += 1
+            }
+            bars.show(readings, at: now - WaveformReadings.displayLag)
+            guard let rep = bars.bitmapImageRepForCachingDisplay(in: bars.bounds) else { continue }
+            bars.cacheDisplay(in: bars.bounds, to: rep)
+            let name = String(format: "frame-%04d.png", frame)
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(name))
+        }
+    }
+
     static func run(to dir: URL, scale: Int = 2) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let panelOnly = scale == 1
@@ -720,6 +750,11 @@ if args.count >= 3, args[1] == "--qa-render" {
     let scale = args.contains("1x") ? 1 : 2
     app.setActivationPolicy(scale == 1 ? .accessory : .regular)
     QARenderRunner.run(to: URL(fileURLWithPath: args[2], isDirectory: true), scale: scale)
+    exit(0)
+}
+if args.count >= 4, args[1] == "--qa-motion" {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    QARenderRunner.renderMotion(to: URL(fileURLWithPath: args[2], isDirectory: true), pcmFile: URL(fileURLWithPath: args[3]))
     exit(0)
 }
 if args.count >= 2, args[1] == "--qa-window" {

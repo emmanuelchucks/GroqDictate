@@ -19,28 +19,71 @@ public struct LoudnessScale: Sendable {
     }
 }
 
-/// The last few seconds of loudness, oldest first: what a waveform shows live
-/// and holds still once the take stops.
+/// The last few seconds of loudness, oldest first, one reading per
+/// `interval`: what a waveform glides through live and holds still once the
+/// take stops. Each reading is the average loudness over its interval, eased
+/// (a rise shows at once, a fall settles over `fallTime`), and stamped with
+/// the time its interval ended, so the bars can be placed by time.
 public struct WaveformReadings: Equatable, Codable, Sendable {
     public static let count = 64
-    /// Seconds between readings (about 12 a second), so 64 readings span about 5 seconds.
-    public static let interval: TimeInterval = 0.085
+    /// 20 readings a second; 64 of them span about 3 seconds.
+    public static let interval: TimeInterval = 0.05
+    /// Live bars are drawn this far behind now, so there's always a reading to
+    /// glide into: the Mac's audio arrives every 128 ms, the keyboard's every 85 ms.
+    public static let displayLag: TimeInterval = 0.2
+    static let fallTime: TimeInterval = 0.15
 
     public private(set) var values: [Float]
+    /// When the newest reading's interval ended, on the system uptime clock.
+    public private(set) var newestAt: TimeInterval
+    private var eased: Float = 0
+    private var partialPower: Double = 0
+    private var partialFrames = 0
 
-    public init() {
+    private enum CodingKeys: String, CodingKey { case values, newestAt }
+
+    /// Silence filling the whole span up to `time`, so a live waveform starts as a full baseline.
+    public init(endingAt time: TimeInterval = 0) {
         values = Array(repeating: 0, count: Self.count)
+        newestAt = time
     }
 
     /// Saved readings always come back as exactly `count`.
     public init(from decoder: Decoder) throws {
-        let saved = try decoder.container(keyedBy: CodingKeys.self).decode([Float].self, forKey: .values)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let saved = try container.decode([Float].self, forKey: .values)
         values = Array(repeating: 0, count: max(0, Self.count - saved.count)) + saved.suffix(Self.count)
+        newestAt = try container.decodeIfPresent(TimeInterval.self, forKey: .newestAt) ?? 0
     }
 
-    public mutating func append(_ level: Float) {
+    /// One reading for the interval ending at `time`, already on the 0...1 scale.
+    public mutating func append(_ level: Float, at time: TimeInterval) {
+        let level = min(max(level, 0), 1)
+        eased = level >= eased ? level : level + (eased - level) * Float(exp(-Self.interval / Self.fallTime))
         values.removeFirst()
-        values.append(min(max(level, 0), 1))
+        values.append(eased)
+        newestAt = time
+    }
+
+    /// Raw audio ending at `time`: a reading for every whole `interval` of it,
+    /// carrying the rest over to the next call.
+    public mutating func append(
+        samples: UnsafeBufferPointer<Int16>,
+        sampleRate: Double,
+        endingAt time: TimeInterval,
+        scale: LoudnessScale
+    ) {
+        let perReading = max(1, Int(sampleRate * Self.interval))
+        for (index, sample) in samples.enumerated() {
+            let value = Double(sample) / 32768
+            partialPower += value * value
+            partialFrames += 1
+            guard partialFrames == perReading else { continue }
+            let rms = Float((partialPower / Double(perReading)).squareRoot())
+            append(scale.level(rms: rms), at: time - Double(samples.count - 1 - index) / sampleRate)
+            partialPower = 0
+            partialFrames = 0
+        }
     }
 }
 
@@ -50,7 +93,7 @@ public enum WaveformShape {
     public enum Mode: Equatable, Sendable {
         /// Nothing to show: a dotted line.
         case rest
-        /// The mic is open.
+        /// The mic is open: the bars glide left as time passes.
         case live
         /// Transcribing: the take held still, a light passing over it `elapsed` seconds into the sweep.
         case sweep(elapsed: TimeInterval)
@@ -59,6 +102,8 @@ public enum WaveformShape {
     }
 
     public struct Bar: Equatable, Sendable {
+        /// Centre of the bar, in points from the left edge.
+        public let x: Double
         /// Half the bar's height as a share of the space above the centre line; 0 draws a dot.
         public let height: Double
         public let opacity: Double
@@ -66,43 +111,72 @@ public enum WaveformShape {
         public let isLive: Bool
     }
 
-    /// The least space from one bar to the next; a wide view spreads its 64 bars further apart.
+    /// Points from one bar to the next.
     public static let pitch: Double = 3.4
+
+    /// `pitch` rounded to whole pixels on a screen of `scale` (3 on the Mac's
+    /// 1x monitor), so gliding bars stay evenly spaced once snapped to pixels.
+    public static func pitch(onScale scale: Double) -> Double {
+        guard scale > 0 else { return pitch }
+        return max(1, (pitch * scale).rounded()) / scale
+    }
     public static let strokeWidth: Double = 1.5
 
     /// Readings above this mean the mic heard something.
     static let heardThreshold: Float = 0.03
 
-    public static func barCount(width: Double) -> Int {
-        min(WaveformReadings.count, max(16, Int(width / pitch)))
-    }
+    /// The bars across `width` at `time`: each reading sits as far left of the
+    /// right edge as the time since it, so as `time` moves on they glide.
+    /// Draw live bars at `now - WaveformReadings.displayLag`, and a held take
+    /// at the moment it stopped (or its newest reading).
+    public static func bars(
+        _ mode: Mode,
+        readings: WaveformReadings,
+        at time: TimeInterval,
+        width: Double,
+        pitch: Double = WaveformShape.pitch
+    ) -> [Bar] {
+        let left = strokeWidth / 2
+        let right = width - strokeWidth / 2
+        guard right > left else { return [] }
+        let span = right - left
 
-    /// One bar per reading, the most recent at the right.
-    public static func bars(_ mode: Mode, readings: [Float], count: Int) -> [Bar] {
-        guard count > 0 else { return [] }
-        let recent = Array(readings.suffix(count))
-        let samples = Array(repeating: Float(0), count: count - recent.count) + recent
-        let heard = samples.contains { $0 > heardThreshold }
+        func taper(_ x: Double) -> Double {
+            pow(max(0, sin(Double.pi * (x - left) / span)), 0.6)
+        }
+        func glow(_ x: Double, _ elapsed: TimeInterval) -> Double {
+            let centre = (elapsed * 0.65).truncatingRemainder(dividingBy: 1.3) - 0.15
+            let distance = ((x - left) / span - centre) / 0.18
+            return 0.22 + 0.74 * exp(-distance * distance)
+        }
 
-        return samples.indices.map { index in
-            let level = Double(min(max(samples[index], 0), 1))
-            let taper = pow(sin(Double.pi * (Double(index) + 0.5) / Double(count)), 0.6)
-            switch mode {
-            case .rest:
-                return Bar(height: 0, opacity: 0.28, isLive: false)
-            case .live:
-                return Bar(height: (0.08 + 0.92 * level) * taper, opacity: level > 0.02 ? 0.55 + 0.45 * level : 0.38, isLive: true)
-            case .held:
-                return heard
-                    ? Bar(height: (0.12 + 0.78 * level) * taper, opacity: 0.40, isLive: false)
-                    : Bar(height: 0, opacity: 0.28, isLive: false)
-            case .sweep(let elapsed):
-                let position = count > 1 ? Double(index) / Double(count - 1) : 0.5
-                let centre = (elapsed * 0.65).truncatingRemainder(dividingBy: 1.3) - 0.15
-                let distance = (position - centre) / 0.18
-                let glow = 0.22 + 0.74 * exp(-distance * distance)
-                return Bar(height: heard ? (0.12 + 0.78 * level) * taper : 0, opacity: glow, isLive: false)
+        if case .rest = mode {
+            return stride(from: right, through: left, by: -pitch).reversed().map {
+                Bar(x: $0, height: 0, opacity: 0.28, isLive: false)
             }
         }
+
+        let values = readings.values
+        let heard = values.contains { $0 > heardThreshold }
+        var bars: [Bar] = []
+        for (index, value) in values.enumerated() {
+            let readingAt = readings.newestAt - Double(values.count - 1 - index) * WaveformReadings.interval
+            let x = right - (time - readingAt) / WaveformReadings.interval * pitch
+            guard x >= left, x <= right else { continue }
+            let level = Double(min(max(value, 0), 1))
+            switch mode {
+            case .rest:
+                break
+            case .live:
+                bars.append(Bar(x: x, height: (0.08 + 0.92 * level) * taper(x), opacity: level > 0.02 ? 0.55 + 0.45 * level : 0.38, isLive: true))
+            case .held:
+                bars.append(heard
+                    ? Bar(x: x, height: (0.12 + 0.78 * level) * taper(x), opacity: 0.40, isLive: false)
+                    : Bar(x: x, height: 0, opacity: 0.28, isLive: false))
+            case .sweep(let elapsed):
+                bars.append(Bar(x: x, height: heard ? (0.12 + 0.78 * level) * taper(x) : 0, opacity: glow(x, elapsed), isLive: false))
+            }
+        }
+        return bars
     }
 }

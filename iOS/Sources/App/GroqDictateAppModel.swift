@@ -1072,7 +1072,7 @@ final class RecorderLevels: ObservableObject {
     private var task: Task<Void, Never>?
 
     func reset() {
-        readings = WaveformReadings()
+        readings = WaveformReadings(endingAt: ProcessInfo.processInfo.systemUptime)
     }
 
     func start(reading level: @escaping @MainActor () -> Float) {
@@ -1081,7 +1081,7 @@ final class RecorderLevels: ObservableObject {
             while !Task.isCancelled {
                 guard let self else { return }
                 if UIApplication.shared.applicationState == .active {
-                    readings.append(level())
+                    readings.append(level(), at: ProcessInfo.processInfo.systemUptime)
                 }
                 try? await Task.sleep(for: .seconds(WaveformReadings.interval))
             }

@@ -103,13 +103,13 @@ final class AudioRecorder {
         cleanup()
     }
 
-    var currentLevel: Float {
-        levelLock.lock()
-        defer { levelLock.unlock() }
-        return _currentLevel
+    /// The take's recent loudness, written as each buffer arrives; the panel
+    /// reads a copy every frame and glides through it.
+    var liveReadings: WaveformReadings {
+        levelLock.withLock { _liveReadings }
     }
 
-    private var _currentLevel: Float = 0
+    private var _liveReadings = WaveformReadings()
     private let levelLock = NSLock()
 
     private struct RecordingSession {
@@ -216,7 +216,7 @@ final class AudioRecorder {
         stopRequestedAt = nil
         stopDrainBuffersRemaining = 0
         stopDrainCompletionScheduled = false
-        setLevel(0)
+        levelLock.withLock { _liveReadings = WaveformReadings(endingAt: ProcessInfo.processInfo.systemUptime) }
         writeWAVHeader(dataSize: 0)
         isRecording = true
         stateLock.unlock()
@@ -330,7 +330,6 @@ final class AudioRecorder {
                 Self.markAudioCapturesResolved(sessionID: sessionToCleanup.id)
             }
         }
-        setLevel(0)
     }
 
     fileprivate func processBuffer(_ buffer: AudioQueueBufferRef, from queue: AudioQueueRef) {
@@ -377,7 +376,6 @@ final class AudioRecorder {
         let samples = buffer.pointee.mAudioData.bindMemory(to: Int16.self, capacity: sampleCount)
         let gain = inputGain
 
-        var sumSquares: Float = 0
         var diagnostics = BufferDiagnostics()
         var hasNonzeroOutput = false
 
@@ -388,7 +386,6 @@ final class AudioRecorder {
 
             let clampedValue = max(-1, min(1, gainedValue))
             let clipped = gainedValue != clampedValue
-            sumSquares += clampedValue * clampedValue
             diagnostics.observe(input: inputValue, output: clampedValue, clipped: clipped)
 
             let outputSample = Int16(clamping: Int(clampedValue * 32767))
@@ -398,7 +395,15 @@ final class AudioRecorder {
             }
         }
 
-        setLevel(LoudnessScale.mic.level(rms: sqrt(sumSquares / Float(max(sampleCount, 1)))))
+        let arrivedAt = ProcessInfo.processInfo.systemUptime
+        levelLock.withLock {
+            _liveReadings.append(
+                samples: UnsafeBufferPointer(start: UnsafePointer(samples), count: sampleCount),
+                sampleRate: Self.sampleRate,
+                endingAt: arrivedAt,
+                scale: .mic
+            )
+        }
 
         let processedPCMData = Data(bytes: buffer.pointee.mAudioData, count: byteCount)
         var shouldCompleteStopDrain = false
@@ -605,12 +610,6 @@ final class AudioRecorder {
         }
     }
 
-    private func setLevel(_ value: Float) {
-        levelLock.lock()
-        _currentLevel = value
-        levelLock.unlock()
-    }
-
     private func prepareInputIfNeeded() throws {
         let targetDeviceUID = selectedDeviceUID
 
@@ -764,7 +763,6 @@ final class AudioRecorder {
             return
         }
 
-        setLevel(0)
         AppLog.metric(
             "audio_input_idle_stopped",
             category: .audio,

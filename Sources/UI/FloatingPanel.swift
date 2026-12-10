@@ -74,6 +74,8 @@ final class WaveformBarsView: NSView {
     }
 
     private var readings = WaveformReadings()
+    /// The moment drawn, on the system uptime clock: behind now while live, frozen once the take stops.
+    private var time: TimeInterval = 0
     private var mode: Mode = .idle
     private var sweepElapsed: TimeInterval = 0
 
@@ -86,7 +88,8 @@ final class WaveformBarsView: NSView {
 
     func reset(mode: Mode) {
         self.mode = mode
-        readings = WaveformReadings()
+        time = ProcessInfo.processInfo.systemUptime
+        readings = WaveformReadings(endingAt: time)
         sweepElapsed = 0
         needsDisplay = true
     }
@@ -97,8 +100,10 @@ final class WaveformBarsView: NSView {
         needsDisplay = true
     }
 
-    func pushLevel(_ level: CGFloat) {
-        readings.append(Float(level))
+    /// The recorder's latest readings, drawn at `time`; called every frame while live, so the bars glide.
+    func show(_ readings: WaveformReadings, at time: TimeInterval) {
+        self.readings = readings
+        self.time = time
         needsDisplay = true
     }
 
@@ -111,10 +116,12 @@ final class WaveformBarsView: NSView {
     func setSnapshotBars(_ levels: [CGFloat], mode: Mode, sweepElapsed: TimeInterval = 0.85) {
         self.mode = mode
         self.sweepElapsed = sweepElapsed
-        readings = WaveformReadings()
+        readings = WaveformReadings(endingAt: 0)
         for index in 0..<WaveformReadings.count where !levels.isEmpty {
-            readings.append(Float(levels[index * levels.count / WaveformReadings.count]))
+            let level = Float(levels[index * levels.count / WaveformReadings.count])
+            readings.append(level, at: Double(index + 1) * WaveformReadings.interval)
         }
+        time = readings.newestAt
         needsDisplay = true
     }
     #endif
@@ -125,16 +132,19 @@ final class WaveformBarsView: NSView {
         guard rect.width > 8, rect.height > 4 else { return }
 
         let stroke = CGFloat(WaveformShape.strokeWidth)
-        let count = WaveformShape.barCount(width: rect.width)
-        let bars = WaveformShape.bars(shapeMode, readings: readings.values, count: count)
-        let pitch = count > 1 ? (rect.width - stroke) / CGFloat(count - 1) : 0
+        // Whole device pixels: a gliding bar between pixels changes brightness as it moves.
+        let scale = window?.backingScaleFactor ?? 1
+        let bars = WaveformShape.bars(
+            shapeMode, readings: readings, at: time, width: rect.width,
+            pitch: WaveformShape.pitch(onScale: scale)
+        )
         let midY = rect.midY
         let maxHalf = (rect.height - stroke) / 2
 
         ctx.setLineWidth(stroke)
         ctx.setLineCap(.round)
-        for (index, bar) in bars.enumerated() {
-            let x = rect.minX + stroke / 2 + CGFloat(index) * pitch
+        for bar in bars {
+            let x = rect.minX + (CGFloat(bar.x) * scale).rounded() / scale
             let color = (bar.isLive ? EmberHUDPalette.live : EmberHUDPalette.ink).withAlphaComponent(bar.opacity)
             if bar.height == 0 {
                 ctx.setFillColor(color.cgColor)
@@ -254,7 +264,6 @@ final class WaveformView: NSView {
     private var maxFrameGapMs: Double = 0
     private var activeAnimationState: DisplayState = .idle
     private weak var levelSource: AudioRecorder?
-    private var lastLevelReadAt: CFTimeInterval?
     private var startingSince: CFTimeInterval?
     /// When "Starting…" appeared; nil while it's held back (`StartingCue`).
     private var startingLabelShownAt: CFTimeInterval?
@@ -292,7 +301,6 @@ final class WaveformView: NSView {
         startingSince = CACurrentMediaTime()
         startingLabelShownAt = nil
         recordingShowsAt = nil
-        lastLevelReadAt = nil
         recordingStartedAt = nil
         capturedDurationSeconds = 0
         completedPartCount = 0
@@ -490,7 +498,7 @@ final class WaveformView: NSView {
 
         switch displayState {
         case .startingMic:
-            readLevelIfDue(now: now)
+            showLiveReadings()
             if let recordingShowsAt {
                 if now >= recordingShowsAt { showRecording() }
             } else if startingLabelShownAt == nil, let startingSince, now - startingSince >= StartingCue.grace {
@@ -498,7 +506,7 @@ final class WaveformView: NSView {
                 applyDisplayState()
             }
         case .recording:
-            readLevelIfDue(now: now)
+            showLiveReadings()
             if let started = recordingStartedAt {
                 let elapsed = max(0, now - started)
                 let wholeSec = Int(elapsed)
@@ -515,15 +523,9 @@ final class WaveformView: NSView {
         }
     }
 
-    /// One reading every `WaveformReadings.interval`, as on the iPhone.
-    private func readLevelIfDue(now: CFTimeInterval) {
-        if let last = lastLevelReadAt, now - last < WaveformReadings.interval { return }
-        if let last = lastLevelReadAt, now - last < 2 * WaveformReadings.interval {
-            lastLevelReadAt = last + WaveformReadings.interval
-        } else {
-            lastLevelReadAt = now
-        }
-        barsView.pushLevel(CGFloat(levelSource?.currentLevel ?? 0))
+    private func showLiveReadings() {
+        guard let levelSource else { return }
+        barsView.show(levelSource.liveReadings, at: ProcessInfo.processInfo.systemUptime - WaveformReadings.displayLag)
     }
 
     private func setupSubviews() {

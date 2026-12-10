@@ -231,10 +231,11 @@ final class KeyboardDictation: ObservableObject {
     private func start(_ number: Int) async {
         guard number == takeNumber else { return }
         deleteTake()
-        readings = WaveformReadings()
+        readings = WaveformReadings(endingAt: ProcessInfo.processInfo.systemUptime)
         takeDuration = nil
-        microphone.onLevel = { [weak self] level in
-            self?.readings.append(level)
+        // WebKit hands over the raw mic with no gain control, hence its own scale.
+        microphone.onAudio = { [weak self] samples, sampleRate in
+            self?.readings.append(samples: samples, sampleRate: sampleRate, endingAt: ProcessInfo.processInfo.systemUptime, scale: .webKitMic)
         }
         do {
             try await microphone.start(writingTo: take)
