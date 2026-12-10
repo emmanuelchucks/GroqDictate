@@ -3,21 +3,15 @@ import GroqDictateCore
 
 struct Config: Sendable {
     let apiKey: String
-    let inputGain: Float
     let micUID: String?
 
     enum DefaultsKey {
         static let micUID = "mic-uid"
-        static let inputGain = "input-gain"
         static let spellingFixes = "spelling-fixes"
     }
 
     enum KeychainKey {
         static let apiKey = "groq-api-key"
-    }
-
-    enum DefaultValue {
-        static let inputGain: Float = 1.0
     }
 
     static let keychain = KeychainStore(service: "com.groqdictate", accessibility: .whenUnlocked)
@@ -28,12 +22,10 @@ struct Config: Sendable {
         }
 
         let defaults = UserDefaults.standard
-        let gain = defaults.float(forKey: DefaultsKey.inputGain)
         let mic = defaults.string(forKey: DefaultsKey.micUID)
 
         return Config(
             apiKey: apiKey,
-            inputGain: gain > 0 ? gain : DefaultValue.inputGain,
             micUID: (mic?.isEmpty ?? true) ? nil : mic
         )
     }
@@ -42,10 +34,9 @@ struct Config: Sendable {
         try keychain.save(key, account: KeychainKey.apiKey)
     }
 
-    static func savePreferences(micUID: String?, inputGain: Float) {
+    static func savePreferences(micUID: String?) {
         let defaults = UserDefaults.standard
         defaults.set(micUID ?? "", forKey: DefaultsKey.micUID)
-        defaults.set(inputGain, forKey: DefaultsKey.inputGain)
     }
 
     static func loadSpellingFixes() -> String {

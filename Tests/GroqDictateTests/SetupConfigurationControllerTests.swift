@@ -6,7 +6,6 @@ final class SetupConfigurationControllerTests: XCTestCase {
         let controller = makeController(
             loadAPIKey: { "gsk_existing" },
             loadSelectedMicrophoneID: { "usb-mic" },
-            loadInputGain: { 4.2 },
             loadInputDevices: {
                 [
                     AudioDevice(uid: "CADefaultDeviceAggregate-1", name: "System Aggregate", deviceID: 1),
@@ -27,7 +26,6 @@ final class SetupConfigurationControllerTests: XCTestCase {
                     .init(id: "usb-mic", title: "USB Mic")
                 ],
                 selectedMicrophoneID: "usb-mic",
-                inputGain: 4.2
             )
         )
     }
@@ -35,7 +33,6 @@ final class SetupConfigurationControllerTests: XCTestCase {
     func testMakeState_fallsBackWhenSavedMicIsNoLongerAvailable() {
         let controller = makeController(
             loadSelectedMicrophoneID: { "missing-mic" },
-            loadInputGain: { 0 },
             loadInputDevices: {
                 [AudioDevice(uid: "built-in", name: "MacBook Microphone", deviceID: 1)]
             }
@@ -44,28 +41,27 @@ final class SetupConfigurationControllerTests: XCTestCase {
         let state = controller.makeState()
 
         XCTAssertNil(state.selectedMicrophoneID)
-        XCTAssertEqual(state.inputGain, Config.DefaultValue.inputGain)
     }
 
     func testSave_rejectsInvalidKeysWithoutPersisting() {
         var savedAPIKeys: [String] = []
-        var savedPreferences: [(String?, Float)] = []
+        var savedPreferences: [String?] = []
 
         let controller = makeController(
             saveAPIKey: { key in
                 savedAPIKeys.append(key)
             },
-            savePreferences: { mic, gain in
-                savedPreferences.append((mic, gain))
+            savePreferences: { mic in
+                savedPreferences.append(mic)
             }
         )
 
         assertResult(
-            controller.save(.init(apiKey: "   ", selectedMicrophoneID: nil, inputGain: 5)),
+            controller.save(.init(apiKey: "   ", selectedMicrophoneID: nil)),
             equals: .failure(.emptyAPIKey)
         )
         assertResult(
-            controller.save(.init(apiKey: "abc123", selectedMicrophoneID: nil, inputGain: 5)),
+            controller.save(.init(apiKey: "abc123", selectedMicrophoneID: nil)),
             equals: .failure(.invalidAPIKey)
         )
         XCTAssertTrue(savedAPIKeys.isEmpty)
@@ -75,7 +71,6 @@ final class SetupConfigurationControllerTests: XCTestCase {
     func testSave_persistsLocallyWithoutNetworkRoundTrip() {
         var savedAPIKey: String?
         var savedMicrophone: String?
-        var savedGain: Float?
         var savedFixes: String?
 
         let controller = makeController(
@@ -85,9 +80,8 @@ final class SetupConfigurationControllerTests: XCTestCase {
             saveAPIKey: { key in
                 savedAPIKey = key
             },
-            savePreferences: { mic, gain in
+            savePreferences: { mic in
                 savedMicrophone = mic
-                savedGain = gain
             },
             saveSpellingFixes: { savedFixes = $0 }
         )
@@ -96,7 +90,6 @@ final class SetupConfigurationControllerTests: XCTestCase {
             .init(
                 apiKey: "  gsk_live_key  ",
                 selectedMicrophoneID: "missing-mic",
-                inputGain: 3.5,
                 spellingFixes: "  Groq: grog  "
             )
         )
@@ -104,19 +97,16 @@ final class SetupConfigurationControllerTests: XCTestCase {
         assertResult(result, equals: .success(()))
         XCTAssertEqual(savedAPIKey, "gsk_live_key")
         XCTAssertNil(savedMicrophone)
-        XCTAssertEqual(savedGain, 3.5)
         XCTAssertEqual(savedFixes, "Groq: grog")
     }
 
     func testSave_skipsKeychainWriteWhenKeyIsUnchanged() {
         var savedSpellingFixes: String?
-        var savedGain: Float?
 
         let controller = makeController(
             loadAPIKey: { "gsk_existing" },
-            loadInputGain: { 1.0 },
             saveAPIKey: { _ in XCTFail("Should not rewrite unchanged key") },
-            savePreferences: { _, gain in savedGain = gain },
+            savePreferences: { _ in },
             saveSpellingFixes: { savedSpellingFixes = $0 }
         )
 
@@ -124,13 +114,11 @@ final class SetupConfigurationControllerTests: XCTestCase {
             .init(
                 apiKey: "gsk_existing",
                 selectedMicrophoneID: nil,
-                inputGain: 2.5,
                 spellingFixes: "Groq: grog"
             )
         )
 
         assertResult(result, equals: .success(()))
-        XCTAssertEqual(savedGain, 2.5)
         XCTAssertEqual(savedSpellingFixes, "Groq: grog")
     }
 
@@ -153,17 +141,15 @@ final class SetupConfigurationControllerTests: XCTestCase {
     private func makeController(
         loadAPIKey: @escaping () -> String? = { nil },
         loadSelectedMicrophoneID: @escaping () -> String? = { nil },
-        loadInputGain: @escaping () -> Float = { 0 },
         loadInputDevices: @escaping () -> [AudioDevice] = { [] },
         saveAPIKey: @escaping (String) throws -> Void = { _ in },
-        savePreferences: @escaping (String?, Float) -> Void = { _, _ in },
+        savePreferences: @escaping (String?) -> Void = { _ in },
         loadSpellingFixes: @escaping () -> String = { "" },
         saveSpellingFixes: @escaping (String) -> Void = { _ in }
     ) -> SetupConfigurationController {
         SetupConfigurationController(
             loadAPIKey: loadAPIKey,
             loadSelectedMicrophoneID: loadSelectedMicrophoneID,
-            loadInputGain: loadInputGain,
             loadInputDevices: loadInputDevices,
             saveAPIKey: saveAPIKey,
             savePreferences: savePreferences,

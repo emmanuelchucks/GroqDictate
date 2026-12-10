@@ -10,7 +10,6 @@ struct SetupConfigurationState: Equatable {
     let existingAPIKey: String
     let microphoneOptions: [MicrophoneOption]
     let selectedMicrophoneID: String?
-    let inputGain: Float
     var spellingFixes: String = ""
     var audioRetention: AudioRetentionPolicy = .defaultPolicy
 }
@@ -18,7 +17,6 @@ struct SetupConfigurationState: Equatable {
 struct SetupSaveRequest: Equatable {
     let apiKey: String
     let selectedMicrophoneID: String?
-    let inputGain: Float
     var spellingFixes: String = ""
     var audioRetention: AudioRetentionPolicy = .defaultPolicy
 }
@@ -32,10 +30,9 @@ enum SetupSaveError: Error, Equatable {
 final class SetupConfigurationController {
     private let loadAPIKey: () -> String?
     private let loadSelectedMicrophoneID: () -> String?
-    private let loadInputGain: () -> Float
     private let loadInputDevices: () -> [AudioDevice]
     private let saveAPIKey: (String) throws -> Void
-    private let savePreferences: (String?, Float) -> Void
+    private let savePreferences: (String?) -> Void
     private let loadSpellingFixes: () -> String
     private let saveSpellingFixes: (String) -> Void
     private let loadAudioRetention: () -> AudioRetentionPolicy
@@ -48,9 +45,6 @@ final class SetupConfigurationController {
             },
             loadSelectedMicrophoneID: {
                 UserDefaults.standard.string(forKey: Config.DefaultsKey.micUID)
-            },
-            loadInputGain: {
-                UserDefaults.standard.float(forKey: Config.DefaultsKey.inputGain)
             },
             loadInputDevices: AudioRecorder.availableInputDevices,
             saveAPIKey: Config.saveAPIKey,
@@ -65,10 +59,9 @@ final class SetupConfigurationController {
     init(
         loadAPIKey: @escaping () -> String?,
         loadSelectedMicrophoneID: @escaping () -> String?,
-        loadInputGain: @escaping () -> Float,
         loadInputDevices: @escaping () -> [AudioDevice],
         saveAPIKey: @escaping (String) throws -> Void,
-        savePreferences: @escaping (String?, Float) -> Void,
+        savePreferences: @escaping (String?) -> Void,
         loadSpellingFixes: @escaping () -> String = { "" },
         saveSpellingFixes: @escaping (String) -> Void = { _ in },
         loadAudioRetention: @escaping () -> AudioRetentionPolicy = { .defaultPolicy },
@@ -76,7 +69,6 @@ final class SetupConfigurationController {
     ) {
         self.loadAPIKey = loadAPIKey
         self.loadSelectedMicrophoneID = loadSelectedMicrophoneID
-        self.loadInputGain = loadInputGain
         self.loadInputDevices = loadInputDevices
         self.saveAPIKey = saveAPIKey
         self.savePreferences = savePreferences
@@ -92,14 +84,11 @@ final class SetupConfigurationController {
             from: loadSelectedMicrophoneID(),
             options: microphoneOptions
         )
-        let savedGain = loadInputGain()
-        let inputGain = savedGain > 0 ? savedGain : Config.DefaultValue.inputGain
 
         return SetupConfigurationState(
             existingAPIKey: loadAPIKey() ?? "",
             microphoneOptions: microphoneOptions,
             selectedMicrophoneID: selectedMicrophoneID,
-            inputGain: inputGain,
             spellingFixes: loadSpellingFixes(),
             audioRetention: loadAudioRetention()
         )
@@ -133,7 +122,7 @@ final class SetupConfigurationController {
             }
         }
 
-        savePreferences(selectedMicrophoneID, request.inputGain)
+        savePreferences(selectedMicrophoneID)
         saveSpellingFixes(spellingFixes)
         saveAudioRetention(request.audioRetention)
         AppLog.metric(

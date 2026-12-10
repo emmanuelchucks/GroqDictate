@@ -63,7 +63,6 @@ enum AppStrings {
         static let apiKeyLabel = "Groq API key"
         static let micLabel = "Microphone"
         static let levelLabel = "Level"
-        static let inputGainLabel = "Input gain"
         static let keepAudioLabel = "Keep audio"
         static let spellingFixesLabel = "Spelling fixes"
         static let spellingFixesSublabel = "One per line"

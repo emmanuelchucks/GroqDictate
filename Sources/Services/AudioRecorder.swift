@@ -2,7 +2,6 @@ import AudioToolbox
 import CoreAudio
 import Foundation
 import GroqDictateCore
-import os
 
 struct AudioDevice {
     let uid: String
@@ -23,18 +22,16 @@ final class AudioRecorder {
     private struct BufferDiagnostics {
         var totalSamples = 0
         var inputPeak: Float = 0
-        var outputPeak: Float = 0
         var inputSumSquares: Double = 0
-        var outputSumSquares: Double = 0
+        /// Samples at full scale: the mic itself clipping.
         var clippedSamples = 0
 
-        mutating func observe(input: Float, output: Float, clipped: Bool) {
+        mutating func observe(_ sample: Int16) {
+            let value = Float(sample) / 32768.0
             totalSamples += 1
-            inputPeak = max(inputPeak, abs(input))
-            outputPeak = max(outputPeak, abs(output))
-            inputSumSquares += Double(input * input)
-            outputSumSquares += Double(output * output)
-            if clipped {
+            inputPeak = max(inputPeak, abs(value))
+            inputSumSquares += Double(value * value)
+            if sample == .max || sample == .min {
                 clippedSamples += 1
             }
         }
@@ -43,9 +40,7 @@ final class AudioRecorder {
     private struct RecordingDiagnostics {
         var totalSamples = 0
         var inputPeak: Float = 0
-        var outputPeak: Float = 0
         var inputSumSquares: Double = 0
-        var outputSumSquares: Double = 0
         var clippedSamples = 0
         var writtenSamples = 0
         var firstNonzeroWrittenSample: Int?
@@ -54,9 +49,7 @@ final class AudioRecorder {
         mutating func merge(_ buffer: BufferDiagnostics) {
             totalSamples += buffer.totalSamples
             inputPeak = max(inputPeak, buffer.inputPeak)
-            outputPeak = max(outputPeak, buffer.outputPeak)
             inputSumSquares += buffer.inputSumSquares
-            outputSumSquares += buffer.outputSumSquares
             clippedSamples += buffer.clippedSamples
         }
 
@@ -79,13 +72,8 @@ final class AudioRecorder {
         }
     }
 
-    var inputGain: Float {
-        get { _inputGain.withLock { $0 } }
-        set { _inputGain.withLock { $0 = newValue } }
-    }
     var selectedDeviceUID: String?
     private(set) var isRecording = false
-    private let _inputGain = OSAllocatedUnfairLock(initialState: Config.DefaultValue.inputGain)
     private let audioPreprocessor: any AudioPreprocessor
     private let segmentMaxBytes: UInt32
     private let stateLock = NSRecursiveLock()
@@ -374,23 +362,13 @@ final class AudioRecorder {
 
         let sampleCount = byteCount / 2
         let samples = buffer.pointee.mAudioData.bindMemory(to: Int16.self, capacity: sampleCount)
-        let gain = inputGain
 
         var diagnostics = BufferDiagnostics()
         var hasNonzeroOutput = false
 
         for index in 0..<sampleCount {
-            let inputValue = Float(samples[index]) / 32768.0
-            var gainedValue = inputValue
-            if gain > 1.0 { gainedValue *= gain }
-
-            let clampedValue = max(-1, min(1, gainedValue))
-            let clipped = gainedValue != clampedValue
-            diagnostics.observe(input: inputValue, output: clampedValue, clipped: clipped)
-
-            let outputSample = Int16(clamping: Int(clampedValue * 32767))
-            samples[index] = outputSample
-            if outputSample != 0 {
+            diagnostics.observe(samples[index])
+            if samples[index] != 0 {
                 hasNonzeroOutput = true
             }
         }
@@ -1105,9 +1083,6 @@ final class AudioRecorder {
         let inputRMS = recordingDiagnostics.totalSamples > 0
             ? sqrt(recordingDiagnostics.inputSumSquares / captureSampleCount)
             : 0
-        let outputRMS = recordingDiagnostics.totalSamples > 0
-            ? sqrt(recordingDiagnostics.outputSumSquares / captureSampleCount)
-            : 0
         let clippedRatio = recordingDiagnostics.totalSamples > 0
             ? Double(recordingDiagnostics.clippedSamples) / Double(recordingDiagnostics.totalSamples) * 100
             : 0
@@ -1130,12 +1105,9 @@ final class AudioRecorder {
                 "clipped_ratio_pct": String(format: "%.3f", clippedRatio),
                 "clipped_samples": String(recordingDiagnostics.clippedSamples),
                 "duration_ms": String(format: "%.0f", recordingDurationMs),
-                "gain": String(format: "%.1f", inputGain),
                 "input_peak_dbfs": Self.formatDBFS(recordingDiagnostics.inputPeak),
                 "input_rms_dbfs": Self.formatDBFS(Float(inputRMS)),
                 "leading_exact_zero_ms": String(format: "%.0f", leadingZeroMs),
-                "output_peak_dbfs": Self.formatDBFS(recordingDiagnostics.outputPeak),
-                "output_rms_dbfs": Self.formatDBFS(Float(outputRMS)),
                 "samples": String(recordingDiagnostics.writtenSamples),
                 "trailing_exact_zero_ms": String(format: "%.0f", trailingZeroMs)
             ]

@@ -99,7 +99,7 @@ Judge Mac UI on the pixels the Mac it lives on really draws: a 1920×1080 monito
 
 1. Open Settings from the menu bar.
 2. Confirm the API key field is focused immediately when no key is saved (and unfocused when a key is already configured).
-3. Change microphone or gain; save; reopen Settings; confirm values persist.
+3. Change the microphone; save; reopen Settings; confirm it persists.
 4. Close Settings with the window close button after unsaved edits; confirm previous values remain unchanged.
 5. Verify local key validation on Save (no network round trip):
    - empty key is blocked;

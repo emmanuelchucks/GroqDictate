@@ -1107,7 +1107,6 @@ final class DictationWorkflowCoordinator {
 
     private func applyConfig() {
         guard let config = loadConfig() else { return }
-        recorder.inputGain = config.inputGain
         recorder.selectedDeviceUID = config.micUID
     }
 

@@ -100,14 +100,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func applyConfig() {
         guard let config = Config.load() else { return }
-        recorder.inputGain = config.inputGain
         recorder.selectedDeviceUID = config.micUID
         AppLog.metric(
             "config_applied",
             category: .app,
             level: .audit,
             values: [
-                "input_gain": String(format: "%.1f", config.inputGain),
                 "mic_selected": config.micUID == nil ? "false" : "true"
             ]
         )
@@ -599,7 +597,6 @@ private enum QARenderRunner {
         SetupConfigurationController(
             loadAPIKey: { "gsk_example_placeholder_key_for_qa" },
             loadSelectedMicrophoneID: { "BlackHole2ch_UID" },
-            loadInputGain: { 1.5 },
             loadInputDevices: {
                 [
                     AudioDevice(uid: "BlackHole2ch_UID", name: "BlackHole 2ch", deviceID: 1),
@@ -607,7 +604,7 @@ private enum QARenderRunner {
                 ]
             },
             saveAPIKey: { _ in },
-            savePreferences: { _, _ in },
+            savePreferences: { _ in },
             loadSpellingFixes: {
                 "Celedom: Celadon, Celedon\nGroqDictate: grog dictate, grok dictate\nGroq: grog, grok"
             }

@@ -2,29 +2,21 @@ import AudioToolbox
 import Cocoa
 import CoreAudio
 import GroqDictateCore
-import os
 import SwiftUI
 
 /// Lightweight AudioQueue input sampler used only while Settings is open.
 private final class SettingsMicPreview {
     var onLevel: ((CGFloat) -> Void)?
 
-    private let gainLock = OSAllocatedUnfairLock(initialState: Float(1.0))
     private var audioQueue: AudioQueueRef?
     private var retainedOwner: Unmanaged<SettingsMicPreview>?
-
-    var inputGain: Float {
-        get { gainLock.withLock { $0 } }
-        set { gainLock.withLock { $0 = max(1.0, newValue) } }
-    }
 
     deinit {
         stop()
     }
 
-    func start(deviceUID: String?, inputGain: Float) {
+    func start(deviceUID: String?) {
         stop()
-        self.inputGain = inputGain
 
         var format = AudioStreamBasicDescription(
             mSampleRate: 16000,
@@ -94,12 +86,10 @@ private final class SettingsMicPreview {
         if byteCount >= 2 {
             let sampleCount = byteCount / 2
             let samples = buffer.pointee.mAudioData.bindMemory(to: Int16.self, capacity: sampleCount)
-            let gain = inputGain
             var sumSq: Float = 0
             for i in 0..<sampleCount {
-                let raw = Float(samples[i]) / 32768.0
-                let scaled = max(-1, min(1, gain > 1.0 ? raw * gain : raw))
-                sumSq += scaled * scaled
+                let value = Float(samples[i]) / 32768.0
+                sumSq += value * value
             }
             let level = CGFloat(LoudnessScale.mic.level(rms: sqrt(sumSq / Float(sampleCount))))
             DispatchQueue.main.async { [weak self] in
@@ -142,7 +132,6 @@ final class SetupFormModel: ObservableObject {
 
     @Published var apiKey: String
     @Published var microphoneID: String
-    @Published var inputGain: Double
     @Published var retention: AudioRetentionPolicy
     @Published var spellingFixes: String
     @Published var level: Double = 0
@@ -157,7 +146,6 @@ final class SetupFormModel: ObservableObject {
             }
         apiKey = initial.existingAPIKey
         microphoneID = initial.selectedMicrophoneID ?? Self.systemDefaultMicrophone
-        inputGain = Double(initial.inputGain)
         retention = initial.audioRetention
         spellingFixes = initial.spellingFixes
     }
@@ -171,7 +159,6 @@ final class SetupFormModel: ObservableObject {
         if initial.existingAPIKey.isEmpty { return !key.isEmpty }
         return key != initial.existingAPIKey
             || selectedMicrophoneUID != initial.selectedMicrophoneID
-            || abs(Float(inputGain) - initial.inputGain) >= 0.05
             || retention != initial.audioRetention
             || spellingFixes.trimmingCharacters(in: .whitespacesAndNewlines)
                 != initial.spellingFixes.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -181,7 +168,6 @@ final class SetupFormModel: ObservableObject {
         SetupSaveRequest(
             apiKey: apiKey,
             selectedMicrophoneID: selectedMicrophoneUID,
-            inputGain: Float(inputGain),
             spellingFixes: spellingFixes,
             audioRetention: retention
         )
@@ -226,17 +212,6 @@ private struct SetupForm: View {
                     LabeledContent(AppStrings.Setup.levelLabel) {
                         LevelBar(level: model.level)
                             .frame(width: Self.trackWidth + 8 + Self.valueWidth, height: 4)
-                    }
-                    LabeledContent(AppStrings.Setup.inputGainLabel) {
-                        HStack(spacing: 8) {
-                            Slider(value: $model.inputGain, in: 1...5)
-                                .labelsHidden()
-                                .frame(width: Self.trackWidth)
-                            Text(String(format: "%.1f×", model.inputGain))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .frame(width: Self.valueWidth, alignment: .trailing)
-                        }
                     }
                     Picker(AppStrings.Setup.keepAudioLabel, selection: $model.retention) {
                         ForEach(AudioRetentionPolicy.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -342,7 +317,6 @@ final class SetupWindow: NSWindow, NSWindowDelegate {
 
     private var micPreview: SettingsMicPreview?
     private var previewedMicrophone: String?
-    private var previewedGain: Double?
     private var observation: Any?
     private var didSave = false
 
@@ -474,10 +448,6 @@ final class SetupWindow: NSWindow, NSWindowDelegate {
     }
 
     private func followAudioEdits() {
-        if form.inputGain != previewedGain {
-            previewedGain = form.inputGain
-            micPreview?.inputGain = Float(form.inputGain)
-        }
         if form.microphoneID != previewedMicrophone, micPreview != nil {
             startLiveMicPreviewIfAllowed()
         }
@@ -499,8 +469,7 @@ final class SetupWindow: NSWindow, NSWindowDelegate {
             form.level = Double(level)
         }
         previewedMicrophone = form.microphoneID
-        previewedGain = form.inputGain
-        preview.start(deviceUID: form.selectedMicrophoneUID, inputGain: Float(form.inputGain))
+        preview.start(deviceUID: form.selectedMicrophoneUID)
         micPreview = preview
     }
 

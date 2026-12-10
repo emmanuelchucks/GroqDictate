@@ -194,7 +194,7 @@ final class DictationMultiPartTests: XCTestCase {
                 return GroqTranscript(text: "Recovered with new key.", segments: [], duration: 12)
             },
             loadConfig: {
-                Config(apiKey: currentKey, inputGain: 1.0, micUID: nil)
+                Config(apiKey: currentKey, micUID: nil)
             },
             showSettings: { openedSettings = true },
             writeClipboard: { text in
@@ -395,7 +395,7 @@ final class DictationMultiPartTests: XCTestCase {
     private func makeCoordinator(
         transcribeAudio: @escaping DictationWorkflowCoordinator.TranscribeAudio,
         loadConfig: @escaping () -> Config? = {
-            Config(apiKey: "gsk_test", inputGain: 1.0, micUID: nil)
+            Config(apiKey: "gsk_test", micUID: nil)
         },
         loadSpellingFixes: @escaping () -> String = { "" },
         showSettings: @escaping () -> Void = {},
