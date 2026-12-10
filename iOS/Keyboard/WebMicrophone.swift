@@ -80,7 +80,9 @@ final class WebMicrophone: NSObject {
         convert(buffer)
     }
 
-    /// RMS on a -50 to -10 dBFS scale, which covers quiet speech to loud.
+    /// RMS on a -70 to -30 dBFS scale. WebKit hands over the raw mic with no
+    /// gain control: on the XR a quiet room reads about -74 and speech from a
+    /// speaker on the desk -60 to -53, which the app's -50 to -10 drew flat.
     private static func level(of buffer: AVAudioPCMBuffer) -> Float {
         let samples = UnsafeBufferPointer(start: buffer.int16ChannelData![0], count: Int(buffer.frameLength))
         guard !samples.isEmpty else { return 0 }
@@ -89,7 +91,7 @@ final class WebMicrophone: NSObject {
             return sum + value * value
         } / Float(samples.count)
         let decibels = 10 * log10(max(meanSquare, 1e-10))
-        return min(max((decibels + 50) / 40, 0), 1)
+        return min(max((decibels + 70) / 40, 0), 1)
     }
 
     /// Resamples to 16 kHz; nil drains what the converter still holds.

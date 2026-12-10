@@ -104,7 +104,7 @@ final class AudioCaptureService: NSObject {
         isRecording = true
     }
 
-    /// The mic's loudness now, 0 to 1 on the keyboard's -50 to -10 dBFS scale.
+    /// The mic's loudness now, 0 to 1 on a -50 to -10 dBFS scale (the keyboard's raw WebKit mic uses -70 to -30).
     var level: Float {
         guard let recorder, recorder.isRecording else { return 0 }
         recorder.updateMeters()

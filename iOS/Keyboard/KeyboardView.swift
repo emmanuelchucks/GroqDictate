@@ -449,6 +449,10 @@ private struct HairlineWaveform: View {
     let phase: KeyboardDictation.Phase
     let levels: [Float]
     let transcribingStartedAt: Date
+    /// The Canvas gets plain colours, resolved here against SwiftUI's
+    /// environment. Given the dynamic UIColors themselves, it drew nothing in
+    /// light mode inside some hosts (Reminders' New Reminder sheet on iOS 18).
+    @Environment(\.self) private var environment
 
     var body: some View {
         TimelineView(.animation(paused: phase != .transcribing)) { timeline in
@@ -473,6 +477,8 @@ private struct HairlineWaveform: View {
         let maxHalfH = max(strokeWidth / 2, (size.height - strokeWidth) / 2)
         let sampleOffset = max(0, levels.count - count)
         let hasRecordedSignal = levels.contains { $0 > 0.03 }
+        let ink = Color(ConsolePalette.waveformInk.resolve(in: environment))
+        let live = Color(EmberTheme.live.resolve(in: environment))
 
         switch phase {
         case .ready:
@@ -482,7 +488,8 @@ private struct HairlineWaveform: View {
                 startX: startX,
                 pitch: pitch,
                 midY: midY,
-                diameter: strokeWidth
+                diameter: strokeWidth,
+                ink: ink
             )
 
         case .starting:
@@ -495,7 +502,8 @@ private struct HairlineWaveform: View {
                     pitch: pitch,
                     midY: midY,
                     maxHalfH: maxHalfH,
-                    strokeWidth: strokeWidth
+                    strokeWidth: strokeWidth,
+                    live: live
                 )
             } else {
                 drawDots(
@@ -504,7 +512,8 @@ private struct HairlineWaveform: View {
                     startX: startX,
                     pitch: pitch,
                     midY: midY,
-                    diameter: strokeWidth
+                    diameter: strokeWidth,
+                    ink: ink
                 )
             }
 
@@ -517,7 +526,8 @@ private struct HairlineWaveform: View {
                 pitch: pitch,
                 midY: midY,
                 maxHalfH: maxHalfH,
-                strokeWidth: strokeWidth
+                strokeWidth: strokeWidth,
+                live: live
             )
 
         case .transcribing:
@@ -542,13 +552,13 @@ private struct HairlineWaveform: View {
                 var path = Path()
                 path.move(to: CGPoint(x: x, y: midY - amplitude))
                 path.addLine(to: CGPoint(x: x, y: midY + amplitude))
-                context.stroke(path, with: .color(ConsolePalette.waveformInk.opacity(glow)), style: style)
+                context.stroke(path, with: .color(ink.opacity(glow)), style: style)
             }
 
         case .inserted, .failed:
             // The take, held still: inserted, or kept for Retry.
             let style = StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
-            let shading = GraphicsContext.Shading.color(ConsolePalette.waveformInk.opacity(0.40))
+            let shading = GraphicsContext.Shading.color(ink.opacity(0.40))
 
             for i in 0..<count {
                 let x = startX + CGFloat(i) * pitch
@@ -578,10 +588,11 @@ private struct HairlineWaveform: View {
         startX: CGFloat,
         pitch: CGFloat,
         midY: CGFloat,
-        diameter: CGFloat
+        diameter: CGFloat,
+        ink: Color
     ) {
         let radius = diameter / 2
-        let shading = GraphicsContext.Shading.color(ConsolePalette.waveformInk.opacity(0.28))
+        let shading = GraphicsContext.Shading.color(ink.opacity(0.28))
         for i in 0..<count {
             let x = startX + CGFloat(i) * pitch
             let rect = CGRect(x: x - radius, y: midY - radius, width: diameter, height: diameter)
@@ -597,7 +608,8 @@ private struct HairlineWaveform: View {
         pitch: CGFloat,
         midY: CGFloat,
         maxHalfH: CGFloat,
-        strokeWidth: CGFloat
+        strokeWidth: CGFloat,
+        live: Color
     ) {
         let style = StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
         for i in 0..<count {
@@ -610,7 +622,7 @@ private struct HairlineWaveform: View {
             var path = Path()
             path.move(to: CGPoint(x: x, y: midY - amplitude))
             path.addLine(to: CGPoint(x: x, y: midY + amplitude))
-            context.stroke(path, with: .color(EmberTheme.live.opacity(alpha)), style: style)
+            context.stroke(path, with: .color(live.opacity(alpha)), style: style)
         }
     }
 
