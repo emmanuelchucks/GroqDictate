@@ -1,5 +1,6 @@
 import AVFoundation
 import GroqDictateCore
+import os
 import UIKit
 import UserNotifications
 
@@ -49,6 +50,9 @@ final class KeyboardDictation: ObservableObject {
     var hasFullAccess: () -> Bool = { false }
 
     private let client = GroqClient(policy: .iOS)
+    /// What happened to a take, in the device log (never its words): the
+    /// keyboard has no other record, since it can't share the app's files.
+    private let log = Logger(subsystem: "com.groqdictate.ios.keyboard", category: "take")
     private static let directory: URL = {
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -83,6 +87,22 @@ final class KeyboardDictation: ObservableObject {
         var stoppedByLeaving: Bool?
     }
 
+    /// The phase without its words, for the log.
+    private var phaseName: String {
+        switch phase {
+        case .ready: return "ready"
+        case .starting: return "starting"
+        case .recording: return "recording"
+        case .transcribing: return "transcribing"
+        case .inserted: return "inserted"
+        case .noSpeech: return "noSpeech"
+        case .discarded: return "discarded"
+        case .readyToInsert: return "readyToInsert"
+        case .failed: return "failed"
+        case .blocked: return "blocked"
+        }
+    }
+
     var canRetry: Bool {
         if case .failed = phase { return failureOffersRetry && FileManager.default.fileExists(atPath: take.path) }
         return false
@@ -92,6 +112,7 @@ final class KeyboardDictation: ObservableObject {
     /// finishes a take left on disk: one stopped by leaving the keyboard, or
     /// one whose upload failed in a way Retry can help.
     func appear() {
+        log.info("appear phase=\(self.phaseName, privacy: .public) take=\(FileManager.default.fileExists(atPath: self.take.path))")
         switch phase {
         case .starting, .recording, .transcribing, .discarded, .readyToInsert:
             return
@@ -115,6 +136,7 @@ final class KeyboardDictation: ObservableObject {
                     return
                 }
                 let message = dictation.restoreTakeInfo()
+                dictation.log.info("resume left=\(dictation.stoppedByLeaving) retry=\(dictation.failureOffersRetry)")
                 guard dictation.failureOffersRetry else {
                     dictation.phase = .failed(message)
                     return
@@ -129,6 +151,7 @@ final class KeyboardDictation: ObservableObject {
     /// The keyboard going away ends the take; its audio waits for Retry. A
     /// discarded take, or one still starting, is gone with it.
     func disappear() {
+        log.info("disappear phase=\(self.phaseName, privacy: .public)")
         switch phase {
         case .starting:
             takeNumber += 1
@@ -394,14 +417,17 @@ final class KeyboardDictation: ObservableObject {
             try Task.checkCancellation()
             deleteTake()
             guard !fixed.isEmpty else {
+                log.info("transcribed: no speech")
                 settle(after: .noSpeech)
                 return
             }
             UIPasteboard.general.string = fixed
             if resumed, textBeforeCursor() != takeBeganAfter {
+                log.info("transcribed: waiting for Insert")
                 phase = .readyToInsert(fixed)
                 return
             }
+            log.info("transcribed: inserted resumed=\(resumed)")
             lastInserted = insert(fixed)
             resumeNote = nil
             settle(after: .inserted)
@@ -416,6 +442,7 @@ final class KeyboardDictation: ObservableObject {
     }
 
     private func fail(_ message: String, offersRetry: Bool) {
+        log.info("failed retry=\(offersRetry)")
         resumeNote = nil
         failureOffersRetry = offersRetry
         saveTakeInfo(failure: offersRetry ? nil : message)
