@@ -45,11 +45,20 @@ final class HotkeyMonitor {
         static let rightCommand: Int = 54
     }
 
+    /// Right ⌘ belongs to Call Assist (push-to-talk) while its call is live, so a press then
+    /// passes through to other apps and its release follows the press.
+    private enum RightCommandState {
+        case up
+        case downForDictation
+        case downPassedThrough
+    }
+
     var onRightCommandPress: (() -> Void)?
     var onEscapePress: (() -> Void)?
     var shouldConsumeEscape: (() -> Bool)?
 
     private let dispatchToMain: (@escaping () -> Void) -> Void
+    private let isCallLive: () -> Bool
 
     private enum ListenEventAccessStatus {
         case granted
@@ -61,10 +70,14 @@ final class HotkeyMonitor {
     private var runLoopSource: CFRunLoopSource?
     private var globalMonitor: Any?
     private var localMonitor: Any?
-    private var rightCommandDown = false
+    private var rightCommand = RightCommandState.up
 
-    init(dispatchToMain: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }) {
+    init(
+        dispatchToMain: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) },
+        isCallLive: @escaping () -> Bool = { CallAssistPresence.isLiveCallActive() }
+    ) {
         self.dispatchToMain = dispatchToMain
+        self.isCallLive = isCallLive
     }
 
     @discardableResult
@@ -230,8 +243,8 @@ final class HotkeyMonitor {
             return handleRightCommandTransition(isDown: commandModifierActive, isFallback: true)
         }
 
-        if !commandModifierActive, rightCommandDown {
-            rightCommandDown = false
+        if !commandModifierActive {
+            rightCommand = .up
         }
 
         return false
@@ -250,26 +263,31 @@ final class HotkeyMonitor {
         return true
     }
 
+    /// Returns whether the event is consumed. Only a press that starts dictation, and its
+    /// release, are consumed; the fallback monitors can't consume either way.
     @discardableResult
     func handleRightCommandTransition(isDown: Bool, isFallback: Bool) -> Bool {
-        if isDown && !rightCommandDown {
-            rightCommandDown = true
-            AppLog.audit(
-                isFallback
-                    ? "right command observed source=fallback_monitor suppressible=false"
-                    : "right command observed source=event_tap suppressible=true",
-                category: .hotkey
-            )
+        let source = isFallback ? "fallback_monitor" : "event_tap"
+        switch (isDown, rightCommand) {
+        case (true, .up):
+            if isCallLive() {
+                rightCommand = .downPassedThrough
+                AppLog.audit("right command observed source=\(source) consumed=false reason=call_live", category: .hotkey)
+                return false
+            }
+            rightCommand = .downForDictation
+            AppLog.audit("right command observed source=\(source) consumed=\(!isFallback)", category: .hotkey)
             dispatchToMain { [weak self] in self?.onRightCommandPress?() }
             return true
-        }
-
-        if !isDown && rightCommandDown {
-            rightCommandDown = false
+        case (false, .downForDictation):
+            rightCommand = .up
             return true
+        case (false, .downPassedThrough):
+            rightCommand = .up
+            return false
+        default:
+            return false
         }
-
-        return false
     }
 
     private func preflightListenEventAccess() -> ListenEventAccessStatus {

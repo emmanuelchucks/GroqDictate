@@ -3,7 +3,7 @@ import XCTest
 
 final class HotkeyMonitorTests: XCTestCase {
     func testHandleRightCommandTransition_triggersOncePerPressUntilReleased() {
-        let monitor = HotkeyMonitor(dispatchToMain: { work in work() })
+        let monitor = makeMonitor()
         var pressCount = 0
         monitor.onRightCommandPress = { pressCount += 1 }
 
@@ -19,7 +19,7 @@ final class HotkeyMonitorTests: XCTestCase {
     }
 
     func testConsumeEscapeIfNeeded_onlyDispatchesWhenStateAllowsIt() {
-        let monitor = HotkeyMonitor(dispatchToMain: { work in work() })
+        let monitor = makeMonitor()
         var escapeCount = 0
         monitor.onEscapePress = { escapeCount += 1 }
 
@@ -33,7 +33,7 @@ final class HotkeyMonitorTests: XCTestCase {
     }
 
     func testHandleFallbackEvent_reportsEscapeConsumptionForLocalSuppression() {
-        let monitor = HotkeyMonitor(dispatchToMain: { work in work() })
+        let monitor = makeMonitor()
         monitor.shouldConsumeEscape = { true }
 
         XCTAssertTrue(
@@ -42,7 +42,7 @@ final class HotkeyMonitorTests: XCTestCase {
     }
 
     func testHandleFallbackEvent_tracksRightCommandTransitionsInFallbackMode() {
-        let monitor = HotkeyMonitor(dispatchToMain: { work in work() })
+        let monitor = makeMonitor()
         var pressCount = 0
         monitor.onRightCommandPress = { pressCount += 1 }
 
@@ -60,5 +60,39 @@ final class HotkeyMonitorTests: XCTestCase {
         XCTAssertFalse(
             monitor.handleFallbackEvent(type: .flagsChanged, keyCode: 54, commandModifierActive: false)
         )
+    }
+
+    func testRightCommandPassesThroughWithoutDictationWhileCallIsLive() {
+        let monitor = makeMonitor(isCallLive: { true })
+        var pressCount = 0
+        monitor.onRightCommandPress = { pressCount += 1 }
+
+        XCTAssertFalse(monitor.handleRightCommandTransition(isDown: true, isFallback: false))
+        XCTAssertFalse(monitor.handleRightCommandTransition(isDown: false, isFallback: false))
+        XCTAssertEqual(pressCount, 0)
+    }
+
+    func testReleaseFollowsItsPressWhenCallStartsOrEndsWhileHeld() {
+        var callLive = false
+        let monitor = makeMonitor(isCallLive: { callLive })
+        var pressCount = 0
+        monitor.onRightCommandPress = { pressCount += 1 }
+
+        XCTAssertTrue(monitor.handleRightCommandTransition(isDown: true, isFallback: false))
+        callLive = true
+        XCTAssertTrue(monitor.handleRightCommandTransition(isDown: false, isFallback: false))
+        XCTAssertEqual(pressCount, 1)
+
+        XCTAssertFalse(monitor.handleRightCommandTransition(isDown: true, isFallback: false))
+        callLive = false
+        XCTAssertFalse(monitor.handleRightCommandTransition(isDown: false, isFallback: false))
+        XCTAssertEqual(pressCount, 1)
+
+        XCTAssertTrue(monitor.handleRightCommandTransition(isDown: true, isFallback: false))
+        XCTAssertEqual(pressCount, 2)
+    }
+
+    private func makeMonitor(isCallLive: @escaping () -> Bool = { false }) -> HotkeyMonitor {
+        HotkeyMonitor(dispatchToMain: { work in work() }, isCallLive: isCallLive)
     }
 }

@@ -372,18 +372,6 @@ final class DictationMultiPartTests: XCTestCase {
         XCTAssertEqual(coordinator.state, .idle)
     }
 
-    @MainActor
-    func testCallAssistActiveSuppressesIdleRightCommand() {
-        let coordinator = makeCoordinator(
-            transcribeAudio: { _, _, _ in GroqTranscript(text: "", segments: [], duration: 0) },
-            writeClipboard: { _ in true },
-            isCallAssistActive: { true }
-        )
-
-        coordinator.toggle(source: "right_command")
-        XCTAssertEqual(coordinator.state, .idle)
-    }
-
     // MARK: - Helpers
 
     private func makeDummyFile(_ name: String) throws -> URL {
@@ -404,7 +392,6 @@ final class DictationMultiPartTests: XCTestCase {
         onNotice: @escaping (String, WaveformView.NoticeTone) -> Void = { _, _ in },
         onDiscarded: @escaping (TimeInterval) -> Void = { _ in },
         onCompletedParts: @escaping (Int) -> Void = { _ in },
-        isCallAssistActive: @escaping () -> Bool = { false },
         dispatchAfter: @escaping (TimeInterval, @escaping () -> Void) -> Void = { _, _ in }
     ) -> DictationWorkflowCoordinator {
         DictationWorkflowCoordinator(
@@ -428,7 +415,6 @@ final class DictationMultiPartTests: XCTestCase {
                 showRecording: { _ in },
                 updateCompletedParts: onCompletedParts
             ),
-            isCallAssistActive: isCallAssistActive,
             dispatchAfter: dispatchAfter
         )
     }

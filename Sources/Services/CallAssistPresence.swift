@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
 
-/// Reads Call Assist's crash-safe PID sentinel file so GroqDictate ignores
-/// Right ⌘ presses while a Call Assist call is live.
+/// Reads Call Assist's crash-safe PID sentinel file; `HotkeyMonitor` passes Right ⌘
+/// through to Call Assist while its call is live.
 enum CallAssistPresence {
     static var defaultSentinelURL: URL {
         FileManager.default.homeDirectoryForCurrentUser

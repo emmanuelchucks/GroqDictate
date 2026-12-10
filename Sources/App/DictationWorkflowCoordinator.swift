@@ -118,7 +118,6 @@ final class DictationWorkflowCoordinator {
     private let openMicrophoneSettings: () -> Void
     private let showSettings: () -> Void
     private let ui: UI
-    private let isCallAssistActive: () -> Bool
     private let now: () -> TimeInterval
     private let dispatchAfter: (TimeInterval, @escaping () -> Void) -> Void
 
@@ -157,7 +156,6 @@ final class DictationWorkflowCoordinator {
         openMicrophoneSettings: @escaping () -> Void,
         showSettings: @escaping () -> Void,
         ui: UI,
-        isCallAssistActive: @escaping () -> Bool = { CallAssistPresence.isLiveCallActive() },
         now: @escaping () -> TimeInterval = { CACurrentMediaTime() },
         dispatchAfter: @escaping (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -174,7 +172,6 @@ final class DictationWorkflowCoordinator {
         self.openMicrophoneSettings = openMicrophoneSettings
         self.showSettings = showSettings
         self.ui = ui
-        self.isCallAssistActive = isCallAssistActive
         self.now = now
         self.dispatchAfter = dispatchAfter
     }
@@ -287,14 +284,6 @@ final class DictationWorkflowCoordinator {
         )
         switch Self.toggleAction(for: state) {
         case .startRecording:
-            if source == "right_command", isCallAssistActive() {
-                AppLog.audit(
-                    "ignoring right_command while CallAssist call is active",
-                    category: .hotkey,
-                    metadata: workflowMetadata(["input_source": source])
-                )
-                return
-            }
             startRecording(triggerSource: source)
         case .stopAndTranscribe:
             stopAndTranscribe()
