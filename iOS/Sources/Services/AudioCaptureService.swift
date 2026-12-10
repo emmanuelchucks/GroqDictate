@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import GroqDictateCore
 
 @MainActor
 final class AudioCaptureService: NSObject {
@@ -44,7 +45,7 @@ final class AudioCaptureService: NSObject {
         AVFormatIDKey: kAudioFormatMPEG4AAC,
         AVSampleRateKey: 16_000,
         AVNumberOfChannelsKey: 1,
-        AVEncoderBitRateKey: 32_000,
+        AVEncoderBitRateKey: UploadAudio.bitRate,
         AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
     ]
 
@@ -104,12 +105,11 @@ final class AudioCaptureService: NSObject {
         isRecording = true
     }
 
-    /// The mic's loudness now, 0 to 1 on a -50 to -10 dBFS scale (the keyboard's raw WebKit mic uses -70 to -30).
+    /// The mic's loudness now, 0 to 1 (`LoudnessScale.mic`).
     var level: Float {
         guard let recorder, recorder.isRecording else { return 0 }
         recorder.updateMeters()
-        let decibels = recorder.averagePower(forChannel: 0)
-        return min(max((decibels + 50) / 40, 0), 1)
+        return LoudnessScale.mic.level(dBFS: recorder.averagePower(forChannel: 0))
     }
 
     func stop() {

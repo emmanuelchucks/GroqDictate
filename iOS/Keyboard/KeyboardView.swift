@@ -19,9 +19,6 @@ struct KeyboardView: View {
     @ObservedObject var dictation: KeyboardDictation
     let keys: KeyboardKeys
 
-    @State private var capturedDuration: TimeInterval = 0
-    @State private var hasCapturedDuration = false
-    @State private var transcribingStartedAt: Date = .now
     @State private var editedSinceInsert = false
 
     var body: some View {
@@ -33,25 +30,8 @@ struct KeyboardView: View {
         .padding(.top, Metrics.outerTop)
         .padding(.bottom, Metrics.outerBottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: dictation.phase) { oldPhase, newPhase in
-            if case .recording(let since) = oldPhase {
-                capturedDuration = max(0, Date().timeIntervalSince(since))
-                hasCapturedDuration = true
-            }
-            switch newPhase {
-            case .starting:
-                capturedDuration = 0
-                hasCapturedDuration = false
-            case .recording(let since):
-                capturedDuration = max(0, Date().timeIntervalSince(since))
-                hasCapturedDuration = true
-            case .transcribing:
-                transcribingStartedAt = Date()
-            case .inserted:
-                editedSinceInsert = false
-            case .ready, .failed, .blocked:
-                break
-            }
+        .onChange(of: dictation.phase) { _, newPhase in
+            if newPhase == .inserted { editedSinceInsert = false }
         }
     }
 
@@ -119,12 +99,22 @@ struct KeyboardView: View {
     }
 
     /// The status line's one action slot, as in the app's dock: Cancel while
-    /// capturing, Undo after an insert, Retry for a failed take.
+    /// capturing, Undo after a cancel or an insert, Retry for a failed take.
     @ViewBuilder private var statusAction: some View {
         if case .failed = dictation.phase {
             if dictation.canRetry {
-                RetryPill(action: dictation.retry)
+                SlotPill(
+                    title: IOSAppStrings.Transcription.retryShort, systemImage: "arrow.clockwise",
+                    prominent: true, isDisabled: false, action: dictation.retry
+                )
+                .accessibilityLabel(IOSAppStrings.Transcription.retry)
             }
+        } else if dictation.phase == .discarded {
+            SlotPill(
+                title: IOSAppStrings.Recording.undo, systemImage: "arrow.uturn.backward",
+                prominent: true, isDisabled: false, action: dictation.undoDiscard
+            )
+            .accessibilityLabel("Keep the cancelled dictation")
         } else if isActiveCapture {
             SlotPill(
                 title: IOSAppStrings.Recording.cancel, systemImage: "xmark",
@@ -150,7 +140,7 @@ struct KeyboardView: View {
         switch dictation.phase {
         case .blocked(let message):
             blockedReadout(message: message)
-        case .ready, .starting, .recording, .transcribing, .inserted, .failed:
+        case .ready, .starting, .recording, .transcribing, .inserted, .noSpeech, .discarded, .failed:
             instrumentReadout
         }
     }
@@ -162,11 +152,7 @@ struct KeyboardView: View {
 
             Spacer(minLength: 0)
 
-            HairlineWaveform(
-                phase: dictation.phase,
-                levels: dictation.levels,
-                transcribingStartedAt: transcribingStartedAt
-            )
+            HairlineWaveform(mode: waveMode, readings: dictation.readings.values)
             .frame(maxWidth: .infinity)
             .frame(height: 38)
 
@@ -202,13 +188,12 @@ struct KeyboardView: View {
                     .foregroundStyle(Color(uiColor: .label))
             }
 
-        case .transcribing, .inserted, .failed:
-            // The length of the take just recorded; a take reopened for Retry has none to show.
-            Text(DurationFormatting.format(capturedDuration))
+        case .transcribing, .inserted, .noSpeech, .discarded, .failed:
+            Text(DurationFormatting.format(dictation.takeDuration ?? 0))
                 .font(Self.timerFont)
                 .monospacedDigit()
                 .foregroundStyle(Color(uiColor: dictation.phase == .inserted ? .label : .secondaryLabel))
-                .opacity(hasCapturedDuration ? 1 : 0)
+                .opacity(dictation.takeDuration == nil ? 0 : 1)
 
         case .blocked:
             EmptyView()
@@ -226,9 +211,10 @@ struct KeyboardView: View {
                 .foregroundStyle(Color(uiColor: .secondaryLabel))
 
         case .starting:
-            Text(KeyboardStrings.starting)
+            Text(SharedStrings.starting)
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(Color(uiColor: .secondaryLabel))
+                .opacity(dictation.startingCaptionShown ? 1 : 0)
 
         case .recording:
             Text(IOSAppStrings.Recording.recording)
@@ -248,6 +234,16 @@ struct KeyboardView: View {
                     .font(.system(size: 13.5, weight: .semibold))
             }
             .foregroundStyle(Color(uiColor: .label))
+
+        case .noSpeech:
+            Text(SharedStrings.noSpeech)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(Color(uiColor: .label))
+
+        case .discarded:
+            Text(IOSAppStrings.Recording.discarded)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(Color(uiColor: .secondaryLabel))
 
         case .failed(let message):
             // The reason, then what to do about it, on one line, as in the app's dock.
@@ -284,7 +280,7 @@ struct KeyboardView: View {
     }
 
     private var recordDisc: some View {
-        let liveLevel = CGFloat(dictation.levels.last ?? 0)
+        let liveLevel = CGFloat(dictation.readings.values.last ?? 0)
         return Button(action: dictation.toggle) {
             RecordDiscFace(phase: dictation.phase, liveLevel: liveLevel)
         }
@@ -295,11 +291,20 @@ struct KeyboardView: View {
 
     // MARK: - Phase Queries
 
+    private var waveMode: HairlineWaveform.Mode {
+        switch dictation.phase {
+        case .ready, .starting, .blocked: return .rest
+        case .recording: return .live
+        case .transcribing: return .sweep
+        case .inserted, .noSpeech, .discarded, .failed: return .held
+        }
+    }
+
     private var isActiveCapture: Bool {
         switch dictation.phase {
         case .starting, .recording, .transcribing:
             return true
-        case .ready, .inserted, .failed, .blocked:
+        case .ready, .inserted, .noSpeech, .discarded, .failed, .blocked:
             return false
         }
     }
@@ -308,7 +313,7 @@ struct KeyboardView: View {
         switch dictation.phase {
         case .starting, .recording:
             return true
-        case .ready, .transcribing, .inserted, .failed, .blocked:
+        case .ready, .transcribing, .inserted, .noSpeech, .discarded, .failed, .blocked:
             return false
         }
     }
@@ -318,14 +323,14 @@ struct KeyboardView: View {
         switch dictation.phase {
         case .ready, .inserted:
             return true
-        case .starting, .recording, .transcribing, .failed, .blocked:
+        case .starting, .recording, .transcribing, .noSpeech, .discarded, .failed, .blocked:
             return false
         }
     }
 
     private var isRecordEnabled: Bool {
         switch dictation.phase {
-        case .ready, .recording, .inserted, .failed:
+        case .ready, .recording, .inserted, .noSpeech, .discarded, .failed:
             return true
         case .starting, .transcribing, .blocked:
             return false
@@ -380,7 +385,7 @@ private struct RecordDiscFace: View {
                     .fill(ConsolePalette.surfaceFill)
                     .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)
                     .shadow(color: ConsolePalette.surfaceShadow, radius: 0, y: 1)
-                DiscHairlines(color: EmberTheme.live.opacity(0.72))
+                EmberMark(color: EmberTheme.live.opacity(0.72))
 
             case .transcribing:
                 Circle()
@@ -390,7 +395,7 @@ private struct RecordDiscFace: View {
                 Circle()
                     .strokeBorder(ConsolePalette.discBorder, lineWidth: 1)
                     .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)
-                DiscHairlines(color: Color(uiColor: .tertiaryLabel))
+                EmberMark(color: Color(uiColor: .tertiaryLabel))
 
             case .blocked:
                 Circle()
@@ -399,9 +404,9 @@ private struct RecordDiscFace: View {
                 Circle()
                     .strokeBorder(ConsolePalette.discBorder.opacity(0.55), lineWidth: 1)
                     .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)
-                DiscHairlines(color: Color(uiColor: .quaternaryLabel))
+                EmberMark(color: Color(uiColor: .quaternaryLabel))
 
-            case .ready, .inserted, .failed:
+            case .ready, .inserted, .noSpeech, .discarded, .failed:
                 Circle()
                     .fill(ConsolePalette.surfaceFill)
                     .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)
@@ -409,7 +414,7 @@ private struct RecordDiscFace: View {
                 Circle()
                     .strokeBorder(ConsolePalette.discBorder, lineWidth: 1)
                     .frame(width: Metrics.discDiameter, height: Metrics.discDiameter)
-                DiscHairlines(color: EmberTheme.live)
+                EmberMark(color: EmberTheme.live)
             }
         }
         // Matches rightColumnWidth so the live halo never clips or shifts neighbors.
@@ -428,263 +433,7 @@ private struct RecordDiscButtonStyle: ButtonStyle {
     }
 }
 
-private struct DiscHairlines: View {
-    let color: Color
-    private static let heights: [CGFloat] = [0.22, 0.46, 0.8, 0.56, 1.0, 0.68, 0.36, 0.6, 0.28]
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 4.5) {
-            ForEach(Self.heights.indices, id: \.self) { index in
-                Capsule()
-                    .fill(color)
-                    .frame(width: 2, height: 38 * Self.heights[index])
-            }
-        }
-    }
-}
-
-// MARK: - Hairline Waveform
-
-private struct HairlineWaveform: View {
-    let phase: KeyboardDictation.Phase
-    let levels: [Float]
-    let transcribingStartedAt: Date
-    /// The Canvas gets plain colours, resolved here against SwiftUI's
-    /// environment. Given the dynamic UIColors themselves, it drew nothing in
-    /// light mode inside some hosts (Reminders' New Reminder sheet on iOS 18).
-    @Environment(\.self) private var environment
-
-    var body: some View {
-        TimelineView(.animation(paused: phase != .transcribing)) { timeline in
-            let sweepElapsed = max(0, timeline.date.timeIntervalSince(transcribingStartedAt))
-            Canvas { context, size in
-                drawBars(in: &context, size: size, sweepElapsed: sweepElapsed)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    private func drawBars(in context: inout GraphicsContext, size: CGSize, sweepElapsed: TimeInterval) {
-        guard size.width > 8, size.height > 4 else { return }
-
-        let strokeWidth: CGFloat = 1.5
-        let minPitch: CGFloat = 3.4
-        let maxBars = max(16, Int(floor(size.width / minPitch)))
-        let count = min(max(1, levels.count), maxBars)
-        let pitch = count > 1 ? (size.width - strokeWidth) / CGFloat(count - 1) : 0
-        let startX = strokeWidth / 2
-        let midY = size.height / 2
-        let maxHalfH = max(strokeWidth / 2, (size.height - strokeWidth) / 2)
-        let sampleOffset = max(0, levels.count - count)
-        let hasRecordedSignal = levels.contains { $0 > 0.03 }
-        let ink = Color(ConsolePalette.waveformInk.resolve(in: environment))
-        let live = Color(EmberTheme.live.resolve(in: environment))
-
-        switch phase {
-        case .ready:
-            drawDots(
-                in: &context,
-                count: count,
-                startX: startX,
-                pitch: pitch,
-                midY: midY,
-                diameter: strokeWidth,
-                ink: ink
-            )
-
-        case .starting:
-            if hasRecordedSignal {
-                drawLiveVoice(
-                    in: &context,
-                    count: count,
-                    sampleOffset: sampleOffset,
-                    startX: startX,
-                    pitch: pitch,
-                    midY: midY,
-                    maxHalfH: maxHalfH,
-                    strokeWidth: strokeWidth,
-                    live: live
-                )
-            } else {
-                drawDots(
-                    in: &context,
-                    count: count,
-                    startX: startX,
-                    pitch: pitch,
-                    midY: midY,
-                    diameter: strokeWidth,
-                    ink: ink
-                )
-            }
-
-        case .recording:
-            drawLiveVoice(
-                in: &context,
-                count: count,
-                sampleOffset: sampleOffset,
-                startX: startX,
-                pitch: pitch,
-                midY: midY,
-                maxHalfH: maxHalfH,
-                strokeWidth: strokeWidth,
-                live: live
-            )
-
-        case .transcribing:
-            let cycle = CGFloat((sweepElapsed * 0.65).truncatingRemainder(dividingBy: 1.3))
-            let sweepCenter = (cycle - 0.15) * size.width
-            let sweepSigma = max(18, size.width * 0.18)
-            let style = StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
-
-            for i in 0..<count {
-                let x = startX + CGFloat(i) * pitch
-                let edge = Self.edgeTaper(index: i, count: count)
-                let shape = Self.settledLevel(
-                    index: i,
-                    sampleOffset: sampleOffset,
-                    levels: levels,
-                    hasRecordedSignal: hasRecordedSignal
-                )
-                let amplitude = max(strokeWidth / 2, shape * edge * maxHalfH)
-                let dist = (x - sweepCenter) / sweepSigma
-                let glow = Double(0.22 + 0.74 * exp(-(dist * dist)))
-
-                var path = Path()
-                path.move(to: CGPoint(x: x, y: midY - amplitude))
-                path.addLine(to: CGPoint(x: x, y: midY + amplitude))
-                context.stroke(path, with: .color(ink.opacity(glow)), style: style)
-            }
-
-        case .inserted, .failed:
-            // The take, held still: inserted, or kept for Retry.
-            let style = StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
-            let shading = GraphicsContext.Shading.color(ink.opacity(0.40))
-
-            for i in 0..<count {
-                let x = startX + CGFloat(i) * pitch
-                let edge = Self.edgeTaper(index: i, count: count)
-                let shape = Self.settledLevel(
-                    index: i,
-                    sampleOffset: sampleOffset,
-                    levels: levels,
-                    hasRecordedSignal: hasRecordedSignal
-                )
-                let amplitude = max(strokeWidth / 2, shape * edge * maxHalfH)
-
-                var path = Path()
-                path.move(to: CGPoint(x: x, y: midY - amplitude))
-                path.addLine(to: CGPoint(x: x, y: midY + amplitude))
-                context.stroke(path, with: shading, style: style)
-            }
-
-        case .blocked:
-            break
-        }
-    }
-
-    private func drawDots(
-        in context: inout GraphicsContext,
-        count: Int,
-        startX: CGFloat,
-        pitch: CGFloat,
-        midY: CGFloat,
-        diameter: CGFloat,
-        ink: Color
-    ) {
-        let radius = diameter / 2
-        let shading = GraphicsContext.Shading.color(ink.opacity(0.28))
-        for i in 0..<count {
-            let x = startX + CGFloat(i) * pitch
-            let rect = CGRect(x: x - radius, y: midY - radius, width: diameter, height: diameter)
-            context.fill(Path(ellipseIn: rect), with: shading)
-        }
-    }
-
-    private func drawLiveVoice(
-        in context: inout GraphicsContext,
-        count: Int,
-        sampleOffset: Int,
-        startX: CGFloat,
-        pitch: CGFloat,
-        midY: CGFloat,
-        maxHalfH: CGFloat,
-        strokeWidth: CGFloat,
-        live: Color
-    ) {
-        let style = StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
-        for i in 0..<count {
-            let raw = max(0, min(1, CGFloat(levels[sampleOffset + i])))
-            let edge = Self.edgeTaper(index: i, count: count)
-            let amplitude = max(strokeWidth / 2, (0.08 + 0.92 * raw) * edge * maxHalfH)
-            let alpha = raw > 0.02 ? Double(0.55 + 0.45 * raw) : 0.38
-
-            let x = startX + CGFloat(i) * pitch
-            var path = Path()
-            path.move(to: CGPoint(x: x, y: midY - amplitude))
-            path.addLine(to: CGPoint(x: x, y: midY + amplitude))
-            context.stroke(path, with: .color(live.opacity(alpha)), style: style)
-        }
-    }
-
-    private static func settledLevel(
-        index i: Int,
-        sampleOffset: Int,
-        levels: [Float],
-        hasRecordedSignal: Bool
-    ) -> CGFloat {
-        if hasRecordedSignal {
-            let raw = max(0, min(1, CGFloat(levels[sampleOffset + i])))
-            return 0.12 + 0.78 * raw
-        }
-        return calmEnvelope(index: i) * 0.85
-    }
-
-    private static func edgeTaper(index i: Int, count: Int) -> CGFloat {
-        let ratio = (Double(i) + 0.5) / Double(max(1, count))
-        return CGFloat(pow(sin(.pi * ratio), 0.6))
-    }
-
-    private static func calmEnvelope(index i: Int) -> CGFloat {
-        let a = 0.5 + 0.5 * sin(Double(i) * 0.42 + 1.1)
-        let b = 0.5 + 0.5 * sin(Double(i) * 0.19 + 0.4)
-        return CGFloat(0.24 + 0.66 * (0.6 * a + 0.4 * b))
-    }
-}
-
-// MARK: - Error Retry Pill
-
-private struct RetryPill: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 11.5, weight: .bold))
-                Text(IOSAppStrings.Transcription.retryShort)
-                    .font(.system(size: 13, weight: .semibold))
-            }
-            .padding(.horizontal, 13)
-            .frame(height: 31)
-        }
-        .buttonStyle(RetryPillButtonStyle())
-    }
-}
-
-private struct RetryPillButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(ConsolePalette.prominentPillInk)
-            .background(
-                ConsolePalette.prominentPillFill(pressed: configuration.isPressed),
-                in: Capsule()
-            )
-            .frame(minHeight: 36)
-            .contentShape(Rectangle())
-    }
-}
-
-/// The status line's quiet (Cancel) or prominent (Undo) pill, the same size as Retry.
+/// The status line's one pill: quiet for Cancel, prominent for Undo and Retry.
 private struct SlotPill: View {
     let title: String
     let systemImage: String
@@ -772,12 +521,6 @@ private enum ConsolePalette {
         traits.userInterfaceStyle == .dark
             ? .clear
             : .black.withAlphaComponent(0.10)
-    })
-
-    static let waveformInk = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 243.0 / 255.0, green: 239.0 / 255.0, blue: 234.0 / 255.0, alpha: 1)
-            : UIColor(red: 24.0 / 255.0, green: 22.0 / 255.0, blue: 21.0 / 255.0, alpha: 1)
     })
 
     static let prominentPillInk = Color(UIColor { traits in

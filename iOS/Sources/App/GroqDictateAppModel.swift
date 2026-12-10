@@ -16,11 +16,22 @@ final class GroqDictateAppModel: ObservableObject {
     /// A cancelled take while its Undo is offered; its row is hidden meanwhile.
     @Published private(set) var discardedTake: DiscardedTake?
     private var discardExpiry: Task<Void, Never>?
-    static let undoableDiscardSeconds: TimeInterval = 10
-    static let discardUndoSeconds: TimeInterval = 5
+    /// "Starting…" is on the dock: the mic has been slow to open (`StartingCue`).
+    @Published private(set) var startingCaptionShown = false
+    /// The mic is live but the dock keeps Starting up so it doesn't flash.
+    /// Display only: recording itself has begun.
+    @Published private(set) var holdsStartingCue = false
+    private var startingCaptionShownAt: TimeInterval?
+    private var startingCueTask: Task<Void, Never>?
     @Published private(set) var lifecycle: RecordingLifecycle = .idle {
         didSet {
             guard lifecycle != oldValue else { return }
+            switch lifecycle {
+            case .starting: beginStartingCue()
+            case .recording where oldValue == .starting: holdStartingCue()
+            case .recording: break
+            case .idle, .stopping, .interrupted, .resuming: resetStartingCue()
+            }
             if lifecycle == .recording {
                 levels.start { [capture] in capture.level }
             } else if oldValue == .recording {
@@ -354,7 +365,7 @@ final class GroqDictateAppModel: ObservableObject {
             : AVAudioApplication.shared.recordPermission == .granted
         guard granted else {
             lifecycle = .idle
-            errorMessage = IOSAppStrings.Errors.micDenied
+            errorMessage = SharedStrings.micDenied
             return
         }
 
@@ -461,7 +472,7 @@ final class GroqDictateAppModel: ObservableObject {
     /// keeps it as if Stop had been pressed; a shorter one is dropped at once.
     func cancelRecording() {
         guard lifecycle == .recording, let session = currentSession else { return }
-        let canUndo = clock.elapsed >= Self.undoableDiscardSeconds || session.segments.count > 1
+        let canUndo = clock.elapsed >= TakeTiming.undoableAfter || session.segments.count > 1
         discardedTake = DiscardedTake(sessionID: session.id, duration: clock.elapsed, canUndo: canUndo)
         Task { await discardSession() }
     }
@@ -497,7 +508,7 @@ final class GroqDictateAppModel: ObservableObject {
         let background = BackgroundTask(name: "Discard")
         discardExpiry = Task { [weak self] in
             defer { background.end() }
-            try? await Task.sleep(for: .seconds(Self.discardUndoSeconds))
+            try? await Task.sleep(for: .seconds(TakeTiming.undoWindow))
             guard !Task.isCancelled, let self, self.discardedTake?.sessionID == sessionID else { return }
             await self.deleteDiscarded()
         }
@@ -612,6 +623,40 @@ final class GroqDictateAppModel: ObservableObject {
         }
     }
 
+    private func beginStartingCue() {
+        resetStartingCue()
+        startingCueTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(StartingCue.grace))
+            guard !Task.isCancelled, let self, lifecycle == .starting else { return }
+            startingCaptionShownAt = ProcessInfo.processInfo.systemUptime
+            startingCaptionShown = true
+        }
+    }
+
+    private func holdStartingCue() {
+        startingCueTask?.cancel()
+        let shownFor = startingCaptionShownAt.map { ProcessInfo.processInfo.systemUptime - $0 }
+        let hold = StartingCue.holdAfterLive(shownFor: shownFor)
+        guard hold > 0 else {
+            resetStartingCue()
+            return
+        }
+        holdsStartingCue = true
+        startingCueTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(hold))
+            guard !Task.isCancelled else { return }
+            self?.resetStartingCue()
+        }
+    }
+
+    private func resetStartingCue() {
+        startingCueTask?.cancel()
+        startingCueTask = nil
+        startingCaptionShownAt = nil
+        startingCaptionShown = false
+        holdsStartingCue = false
+    }
+
     private func startElapsedAndRotation() {
         rotationTask?.cancel()
         elapsedTask?.cancel()
@@ -685,41 +730,30 @@ final class GroqDictateAppModel: ObservableObject {
                 do {
                     let part = try await store.partAudio(sessionID: sessionID, segment: segment)
                     defer { if part.isCopy { try? FileManager.default.removeItem(at: part.url) } }
-                    let audioURL = part.url
-                    let result = try await transcribeAudio(fileURL: audioURL, prompt: prompt, sessionID: sessionID)
-                    rawText = result.text
-                    text = await TranscriptCleanup.cleaned(
-                        result,
+                    let (transcript, cleaned) = try await PartTranscription.run(
+                        part.url,
                         prompt: prompt,
-                        voicedSeconds: { ranges in
-                            let started = ProcessInfo.processInfo.systemUptime
-                            let voice = await SpeechCheck.voicedSeconds(in: ranges, fileURL: audioURL)
+                        transcribe: { [client, apiKey] url, prompt in
+                            try await Self.transcribeWithTelemetry(
+                                client: client, fileURL: url, apiKey: apiKey, prompt: prompt, sessionID: sessionID
+                            )
+                        },
+                        onSpeechChecked: { elapsed, voice in
                             // code: stretches with no voice in them, or -1 when the audio couldn't be read.
                             TimingDiagnostics.shared.record(
-                                .speechChecked, sessionID: sessionID,
-                                elapsedSeconds: ProcessInfo.processInfo.systemUptime - started,
+                                .speechChecked, sessionID: sessionID, elapsedSeconds: elapsed,
                                 code: voice.map { $0.filter { $0 == 0 }.count } ?? -1
                             )
-                            return voice
-                        },
-                        retranscribe: { [client, apiKey] range in
-                            guard let clip = await AudioClip.m4a(from: audioURL, range: range) else { return nil }
-                            defer { try? FileManager.default.removeItem(at: clip) }
-                            return try? await Self.transcribeWithTelemetry(
-                                client: client,
-                                fileURL: clip,
-                                apiKey: apiKey,
-                                prompt: "",
-                                sessionID: sessionID
-                            ).text
                         }
                     )
+                    rawText = transcript.text
+                    text = cleaned
                 } catch let error as GroqError {
-                    failure = IOSAppStrings.message(for: error)
+                    failure = error.presentation.message
                     if case .rateLimited = error { rateLimited = true }
                     if case .unreadableAudio = error { unreadable = true }
                 } catch {
-                    failure = error.localizedDescription
+                    failure = SharedStrings.audioSaved
                 }
                 let finishedText = text
                 let finishedRawText = rawText
@@ -764,7 +798,7 @@ final class GroqDictateAppModel: ObservableObject {
         } catch SessionStore.StoreError.sessionNotFound {
             // Deleted while queued.
         } catch {
-            errorMessage = IOSAppStrings.Transcription.audioSafe
+            errorMessage = SharedStrings.audioSaved
         }
     }
 
@@ -869,7 +903,7 @@ final class GroqDictateAppModel: ObservableObject {
     /// Results show on the card briefly; the list row keeps the record.
     private func returnCardToIdle(after sessionID: UUID) {
         Task {
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(TakeTiming.resultShownOnPhone))
             guard stoppedSessionID == sessionID, lifecycle == .idle else { return }
             stoppedSessionID = nil
             copiedSessionID = nil
@@ -905,16 +939,6 @@ final class GroqDictateAppModel: ObservableObject {
             sessions.insert(session, at: 0)
         }
         sessions.sort { $0.createdAt > $1.createdAt }
-    }
-
-    private func transcribeAudio(fileURL: URL, prompt: String, sessionID: UUID) async throws -> GroqTranscript {
-        try await Self.transcribeWithTelemetry(
-            client: client,
-            fileURL: fileURL,
-            apiKey: apiKey,
-            prompt: prompt,
-            sessionID: sessionID
-        )
     }
 
     private nonisolated static func transcribeWithTelemetry(
@@ -1039,17 +1063,16 @@ final class RecorderClock: ObservableObject {
     @Published var elapsed: TimeInterval = 0
 }
 
-/// The last few seconds of mic loudness, read about 12 times a second (the
-/// keyboard's rate) while the app is on screen. Only the dock's waveform
-/// observes it, so its updates don't redraw the list.
+/// The last few seconds of mic loudness (`WaveformReadings`), read while the
+/// app is on screen. Only the dock's waveform observes it, so its updates
+/// don't redraw the list.
 @MainActor
 final class RecorderLevels: ObservableObject {
-    static let count = 64
-    @Published private(set) var values = [Float](repeating: 0, count: RecorderLevels.count)
+    @Published private(set) var readings = WaveformReadings()
     private var task: Task<Void, Never>?
 
     func reset() {
-        values = [Float](repeating: 0, count: Self.count)
+        readings = WaveformReadings()
     }
 
     func start(reading level: @escaping @MainActor () -> Float) {
@@ -1058,10 +1081,9 @@ final class RecorderLevels: ObservableObject {
             while !Task.isCancelled {
                 guard let self else { return }
                 if UIApplication.shared.applicationState == .active {
-                    values.removeFirst()
-                    values.append(level())
+                    readings.append(level())
                 }
-                try? await Task.sleep(for: .milliseconds(85))
+                try? await Task.sleep(for: .seconds(WaveformReadings.interval))
             }
         }
     }

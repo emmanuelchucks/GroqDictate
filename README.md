@@ -28,7 +28,7 @@ If auto-paste is unavailable or denied, the transcript remains in your clipboard
 - Right ⌘: start/stop dictation
 - Esc: cancel/dismiss
 
-Wireless Bluetooth microphones can take a moment to wake on macOS. If the panel waveform is flat at first, begin speaking when it starts moving. Wired/USB microphones generally avoid this wake-up delay.
+Wireless Bluetooth microphones can take a moment to wake on macOS. If the panel shows "Starting…", begin speaking when it says Recording and the waveform starts moving. Wired/USB microphones generally avoid this wake-up delay.
 
 ### iPhone recording safety
 
@@ -48,7 +48,7 @@ For quick entries without leaving the app you're typing in, add the GroqDictate 
 
 ## For Developers
 
-The macOS (`Sources/`) and iOS (`iOS/Sources/`, with its keyboard extension in `iOS/Keyboard/`) apps are separate targets in the same generated Xcode project, both linking the shared local Swift package `Packages/GroqDictateCore` (Groq Whisper client, transcript cleanup, Silero VAD speech check, audio clip/rewrap, spelling fixes, Keychain store, model options, and duration formatting). Platform-specific capture, UI, and storage stay isolated per target.
+The macOS (`Sources/`) and iOS (`iOS/Sources/`, with its keyboard extension in `iOS/Keyboard/`) apps are separate targets in the same generated Xcode project, both linking the shared local Swift package `Packages/GroqDictateCore` (Groq Whisper client, transcript cleanup, Silero VAD speech check, audio clip/rewrap and the AAC upload format, spelling fixes, Keychain store, duration formatting, and what every surface shows alike: the waveform, take timings and error wording). Platform-specific capture, UI, and storage stay isolated per target.
 
 ### Requirements
 

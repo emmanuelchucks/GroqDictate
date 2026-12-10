@@ -43,10 +43,11 @@ Everything else stays. A candidate with a voice under it (with the half-second m
 
 ## Where it runs
 
-- Shared code in `Packages/GroqDictateCore` is linked by both apps: the phrase list and matching, the segment filter (pure, tested), spelling fixes (pure, tested) and the speech check.
+- Shared code in `Packages/GroqDictateCore` is linked by both apps and the keyboard: the phrase list and matching, the segment filter (pure, tested), spelling fixes (pure, tested) and the speech check. `PartTranscription.run` is the one entry point all three use: Groq's answer for one recording, then cleanup on that recording's audio.
 - iPhone: the transcription pass cleans each part after Groq answers, reading the part's own audio, and stores `rawTranscript` (Groq's text) and `transcript` (cleaned) in one `SessionStore.update`. The next part's prompt uses the cleaned text. Spelling fixes apply when a transcript is shown or copied, so editing the list fixes old recordings too. The recording's detail shows "Copy original" when the two differ.
-- Mac: `DictationWorkflowCoordinator` cleans the transcript on the WAV before deleting it, then pastes the cleaned, fixed text; a dictation that was only phantoms shows "No speech". The menu's "Copy Original Transcript" is enabled after a removal.
-- The voice check runs only when some segment is a candidate or has fewer than 1.5 words per second of its length, and only over those stretches. It answers seconds of voice per stretch; if it can't read the file, nothing is removed or sent again.
+- Mac: `DictationWorkflowCoordinator` cleans each part's transcript on the part's own audio (its AAC M4A), then pastes the cleaned, fixed text; a dictation that was only phantoms shows "No speech detected" with nothing to retry, since Groq answers the same audio the same way.
+- Keyboard: the take is cleaned on its FLAC the same way, then the fixed text is inserted; a take that was only phantoms shows "No speech detected". The menu's "Copy Original Transcript" is enabled after a removal.
+- The voice check runs only when some segment is a candidate or has fewer than 1.5 words per second of its length, and only over those stretches. It answers seconds of voice per stretch; if it can't read the file, nothing is removed or sent again. The stretches chosen for a second request (at most five) go to Groq together, and their answers are applied in order, so a part with several waits for the slowest one rather than all of them.
 
 ## Spelling fixes
 

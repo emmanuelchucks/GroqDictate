@@ -6,6 +6,8 @@ import UIKit
 enum DockState: Equatable {
     /// Nothing recording; the last take, if any, is settled.
     case ready
+    /// Record was tapped and the mic is opening. The model shows "Starting…" only if it's slow (`StartingCue`).
+    case starting(showsCaption: Bool)
     /// The mic is open. `elapsed` counts the whole recording, across parts.
     case recording(elapsed: TimeInterval)
     /// A call or alarm took the mic; audio so far is safe. Stop still works; Resume continues.
@@ -26,10 +28,11 @@ enum DockState: Equatable {
 
     #if DEBUG
     /// A fixed state for screenshots where there is no microphone:
-    /// launch with `-qa-recorder ready|recording|paused|resuming|transcribing|copied|nospeech|failed|discarded`.
+    /// launch with `-qa-recorder ready|starting|recording|paused|resuming|transcribing|copied|nospeech|failed|discarded`.
     static func forced(_ name: String?) -> DockState? {
         switch name {
         case "ready": return .ready
+        case "starting": return .starting(showsCaption: true)
         case "recording": return .recording(elapsed: 67)
         case "paused": return .paused(elapsed: 67)
         case "resuming": return .resuming(elapsed: 67)
@@ -65,8 +68,8 @@ struct DockActions {
 /// the status row. A state changes what a slot shows, never where it sits.
 struct RecorderDock: View {
     let state: DockState
-    /// The mic's last 64 loudness readings, 0...1 on a -50 to -10 dBFS scale, about 12 a second,
-    /// oldest first. Updated only while recording and the app is on screen; kept after Stop.
+    /// The mic's recent loudness (`WaveformReadings`). Updated only while recording
+    /// and the app is on screen; kept after Stop so the take's shape stays.
     @ObservedObject var levels: RecorderLevels
     let actions: DockActions
     @State private var horizontalMargin: CGFloat = DockMetrics.horizontalMargin()
@@ -84,7 +87,7 @@ struct RecorderDock: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: DockMetrics.rowHeight, alignment: .top)
 
-                DockWaveform(mode: reading.wave, levels: levels.values)
+                HairlineWaveform(mode: reading.wave, readings: levels.readings.values)
                     .frame(height: DockMetrics.waveHeight)
 
                 statusRow(reading)
@@ -172,7 +175,7 @@ struct RecorderDock: View {
     }
 
     private func discButton(_ reading: DockReading) -> some View {
-        let level = CGFloat(max(0, min(1, levels.values.last ?? 0)))
+        let level = CGFloat(levels.readings.values.last ?? 0)
         return Button(action: actions.toggleRecording) {
             DockDisc(face: reading.disc, level: level)
                 // The whole column is the target, not just the circle.
@@ -292,7 +295,7 @@ private struct DockReading {
 
     var timer: String
     var timerInk: HierarchicalShapeStyle
-    var wave: DockWaveform.Mode
+    var wave: HairlineWaveform.Mode
     var status: String
     var statusInk: Ink
     var symbol: Symbol? = nil
@@ -322,6 +325,11 @@ private extension DockReading {
                 timer: TimeInterval(0).formattedDuration, timerInk: .tertiary, wave: .rest,
                 status: IOSAppStrings.Recording.ready, statusInk: .secondary
             )
+        case .starting(let showsCaption):
+            self.init(
+                timer: TimeInterval(0).formattedDuration, timerInk: .tertiary, wave: .rest,
+                status: showsCaption ? SharedStrings.starting : "", statusInk: .secondary, discInert: true
+            )
         case .recording(let elapsed):
             self.init(
                 timer: elapsed.formattedDuration, timerInk: .primary, wave: .live,
@@ -329,13 +337,13 @@ private extension DockReading {
             )
         case .paused(let elapsed):
             self.init(
-                timer: elapsed.formattedDuration, timerInk: .primary, wave: .settled,
+                timer: elapsed.formattedDuration, timerInk: .primary, wave: .held,
                 status: IOSAppStrings.Recording.paused, statusInk: .primary, symbol: .paused,
                 action: .resume(enabled: true), disc: .stopPaused
             )
         case .resuming(let elapsed):
             self.init(
-                timer: elapsed.formattedDuration, timerInk: .primary, wave: .settled,
+                timer: elapsed.formattedDuration, timerInk: .primary, wave: .held,
                 status: IOSAppStrings.Recording.resuming, statusInk: .secondary,
                 action: .resume(enabled: false), disc: .stopPaused, discInert: true
             )
@@ -346,130 +354,27 @@ private extension DockReading {
             )
         case .copied(let duration):
             self.init(
-                timer: duration.formattedDuration, timerInk: .primary, wave: .settled,
+                timer: duration.formattedDuration, timerInk: .primary, wave: .held,
                 status: IOSAppStrings.Recording.copied, statusInk: .primary, symbol: .checkmark
             )
         case .noSpeech(let duration):
             self.init(
-                timer: duration.formattedDuration, timerInk: .secondary, wave: .silent,
-                status: IOSAppStrings.Errors.noSpeechDetected, statusInk: .primary
+                timer: duration.formattedDuration, timerInk: .secondary, wave: .held,
+                status: SharedStrings.noSpeech, statusInk: .primary
             )
         case .failed(let duration, let reason, let canRetry):
             // The take stays on show (its length and shape) beside what went wrong: it is saved.
             self.init(
-                timer: duration.formattedDuration, timerInk: .secondary, wave: .settled,
+                timer: duration.formattedDuration, timerInk: .secondary, wave: .held,
                 status: reason ?? IOSAppStrings.Recording.notTranscribed, statusInk: .primary, symbol: .warning,
                 action: canRetry ? .retry : nil
             )
         case .discarded(let duration):
             self.init(
-                timer: duration.formattedDuration, timerInk: .secondary, wave: .settled,
+                timer: duration.formattedDuration, timerInk: .secondary, wave: .held,
                 status: IOSAppStrings.Recording.discarded, statusInk: .secondary, action: .undo
             )
         }
-    }
-}
-
-// MARK: - Hairline waveform
-
-/// The hairline waveform the Mac panel and the keyboard share: dots at rest,
-/// vermilion while the mic is open, ink with a light sweep while transcribing,
-/// dimmed ink once settled.
-private struct DockWaveform: View {
-    enum Mode: Equatable {
-        /// Nothing recorded: a dotted line.
-        case rest
-        /// The mic is open.
-        case live
-        /// Transcribing: the take in ink, a light passing over it.
-        case sweep
-        /// The take, held still.
-        case settled
-        /// As `settled`, but a dotted line when the mic heard nothing.
-        case silent
-    }
-
-    let mode: Mode
-    let levels: [Float]
-    @State private var sweepStartedAt = Date()
-
-    var body: some View {
-        TimelineView(.animation(paused: mode != .sweep)) { timeline in
-            let sweepElapsed = max(0, timeline.date.timeIntervalSince(sweepStartedAt))
-            Canvas { context, size in
-                draw(in: &context, size: size, sweepElapsed: sweepElapsed)
-            }
-        }
-        .onChange(of: mode) { _, newMode in
-            if newMode == .sweep { sweepStartedAt = Date() }
-        }
-        .accessibilityHidden(true)
-    }
-
-    private func draw(in context: inout GraphicsContext, size: CGSize, sweepElapsed: TimeInterval) {
-        guard size.width > 8, size.height > 4 else { return }
-
-        let samples = levels.isEmpty ? [Float](repeating: 0, count: 64) : levels
-        let stroke: CGFloat = 1.5
-        // One bar per reading; a narrow dock shows the most recent ones.
-        let count = min(samples.count, max(16, Int(size.width / 3.4)))
-        let pitch = count > 1 ? (size.width - stroke) / CGFloat(count - 1) : 0
-        let firstSample = samples.count - count
-        let midY = size.height / 2
-        let maxHalf = (size.height - stroke) / 2
-        let heard = samples.contains { $0 > 0.03 }
-        let showsBars = mode == .live || mode == .sweep || mode == .settled || (mode == .silent && heard)
-
-        let ink = Color(uiColor: .label)
-        let style = StrokeStyle(lineWidth: stroke, lineCap: .round)
-        let sweepCycle = CGFloat((sweepElapsed * 0.65).truncatingRemainder(dividingBy: 1.3))
-        let sweepCentre = (sweepCycle - 0.15) * size.width
-        let sweepSigma = max(18, size.width * 0.18)
-
-        for index in 0..<count {
-            let x = stroke / 2 + CGFloat(index) * pitch
-
-            guard showsBars else {
-                let dot = CGRect(x: x - stroke / 2, y: midY - stroke / 2, width: stroke, height: stroke)
-                context.fill(Path(ellipseIn: dot), with: .color(ink.opacity(0.28)))
-                continue
-            }
-
-            let level = CGFloat(max(0, min(1, samples[firstSample + index])))
-            // With no readings to draw (the app was relaunched mid-take), the Mac panel's calm shape stands in.
-            let heldShape = heard ? 0.12 + 0.78 * level : Self.calmShape(index) * 0.85
-            let shape: CGFloat
-            let color: Color
-            switch mode {
-            case .live:
-                shape = 0.08 + 0.92 * level
-                color = EmberTheme.live.opacity(level > 0.02 ? Double(0.55 + 0.45 * level) : 0.38)
-            case .sweep:
-                shape = heldShape
-                let distance = Double((x - sweepCentre) / sweepSigma)
-                color = ink.opacity(0.22 + 0.74 * exp(-(distance * distance)))
-            case .rest, .settled, .silent:
-                shape = heldShape
-                color = ink.opacity(0.40)
-            }
-
-            let half = max(stroke / 2, shape * Self.edgeTaper(index, of: count) * maxHalf)
-            var path = Path()
-            path.move(to: CGPoint(x: x, y: midY - half))
-            path.addLine(to: CGPoint(x: x, y: midY + half))
-            context.stroke(path, with: .color(color), style: style)
-        }
-    }
-
-    private static func edgeTaper(_ index: Int, of count: Int) -> CGFloat {
-        let ratio = (Double(index) + 0.5) / Double(max(1, count))
-        return CGFloat(pow(sin(Double.pi * ratio), 0.6))
-    }
-
-    private static func calmShape(_ index: Int) -> CGFloat {
-        let a = 0.5 + 0.5 * sin(Double(index) * 0.42 + 1.1)
-        let b = 0.5 + 0.5 * sin(Double(index) * 0.19 + 0.4)
-        return CGFloat(0.24 + 0.66 * (0.6 * a + 0.4 * b))
     }
 }
 
@@ -500,7 +405,7 @@ private struct DockDisc: View {
                 Circle()
                     .strokeBorder(Color(uiColor: .separator), lineWidth: 1)
                     .frame(width: DockMetrics.discDiameter, height: DockMetrics.discDiameter)
-                DockDiscHairlines(color: EmberTheme.live)
+                EmberMark(color: EmberTheme.live)
             case .stop:
                 Circle()
                     .stroke(EmberTheme.live.opacity(0.40), lineWidth: 1.5)
@@ -529,22 +434,6 @@ private struct DockDisc: View {
         }
         // The halo's widest reach, so it never pushes on anything.
         .frame(width: DockMetrics.discColumn, height: DockMetrics.discColumn)
-    }
-}
-
-/// The app icon's hairline mark, sized for the 88 pt disc as on the keyboard.
-private struct DockDiscHairlines: View {
-    let color: Color
-    private static let heights: [CGFloat] = [0.22, 0.46, 0.8, 0.56, 1.0, 0.68, 0.36, 0.6, 0.28]
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 4.5) {
-            ForEach(Self.heights.indices, id: \.self) { index in
-                Capsule()
-                    .fill(color)
-                    .frame(width: 2, height: 38 * Self.heights[index])
-            }
-        }
     }
 }
 

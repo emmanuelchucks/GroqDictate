@@ -151,40 +151,32 @@ final class DictationMultiPartTests: XCTestCase {
     }
 
     @MainActor
-    func testMultiPart_allEmptyTranscriptShowsNoSpeechAndAllowsRetry() async throws {
+    func testMultiPart_allEmptyTranscriptShowsNoSpeechWithNothingToRetry() async throws {
         let part0URL = try makeDummyFile("part-00.wav")
-        let emptyOnce = AtomicFlag(true)
-        var errorMessage: String?
-        let errorExp = expectation(description: "no speech shown")
-        let pastedExp = expectation(description: "pasted on retry")
-        var pastedText: String?
+        var notice: String?
+        var errorShown = false
+        let noticeExp = expectation(description: "no speech shown")
 
         let coordinator = makeCoordinator(
-            transcribeAudio: { _, _, _ in
-                if await emptyOnce.takeIfTrue() {
-                    return GroqTranscript(text: "", segments: [], duration: 10)
-                }
-                return GroqTranscript(text: "Actually spoke.", segments: [], duration: 10)
-            },
-            writeClipboard: { text in
-                pastedText = text
-                pastedExp.fulfill()
+            transcribeAudio: { _, _, _ in GroqTranscript(text: "", segments: [], duration: 10) },
+            writeClipboard: { _ in
+                XCTFail("nothing to paste")
                 return true
             },
-            onError: { message, _ in
-                errorMessage = message
-                errorExp.fulfill()
+            onError: { _, _ in errorShown = true },
+            onNotice: { message, _ in
+                notice = message
+                noticeExp.fulfill()
             }
         )
 
         coordinator.beginSimulatedRecordingForTesting()
         coordinator.finishSimulatedRecordingForTesting(finalPart: .init(index: 0, fileURL: part0URL))
-        await fulfillment(of: [errorExp], timeout: 3.0)
-        XCTAssertEqual(errorMessage, AppStrings.Errors.noSpeechDetected)
-
-        coordinator.toggle(source: "test_retry")
-        await fulfillment(of: [pastedExp], timeout: 3.0)
-        XCTAssertEqual(pastedText, "Actually spoke.")
+        await fulfillment(of: [noticeExp], timeout: 3.0)
+        XCTAssertEqual(notice, SharedStrings.noSpeech)
+        XCTAssertFalse(errorShown, "no speech is an outcome, not an error with Retry")
+        XCTAssertEqual(coordinator.state, .notice)
+        XCTAssertTrue(coordinator.sessionParts.isEmpty)
     }
 
     @MainActor
@@ -202,7 +194,7 @@ final class DictationMultiPartTests: XCTestCase {
                 return GroqTranscript(text: "Recovered with new key.", segments: [], duration: 12)
             },
             loadConfig: {
-                Config(apiKey: currentKey, model: Config.DefaultValue.model, inputGain: 1.0, micUID: nil)
+                Config(apiKey: currentKey, inputGain: 1.0, micUID: nil)
             },
             showSettings: { openedSettings = true },
             writeClipboard: { text in
@@ -403,12 +395,13 @@ final class DictationMultiPartTests: XCTestCase {
     private func makeCoordinator(
         transcribeAudio: @escaping DictationWorkflowCoordinator.TranscribeAudio,
         loadConfig: @escaping () -> Config? = {
-            Config(apiKey: "gsk_test", model: Config.DefaultValue.model, inputGain: 1.0, micUID: nil)
+            Config(apiKey: "gsk_test", inputGain: 1.0, micUID: nil)
         },
         loadSpellingFixes: @escaping () -> String = { "" },
         showSettings: @escaping () -> Void = {},
         writeClipboard: @escaping (String) -> Bool,
         onError: @escaping (String, WaveformView.ErrorAction) -> Void = { _, _ in },
+        onNotice: @escaping (String, WaveformView.NoticeTone) -> Void = { _, _ in },
         onDiscarded: @escaping (TimeInterval) -> Void = { _ in },
         onCompletedParts: @escaping (Int) -> Void = { _ in },
         isCallAssistActive: @escaping () -> Bool = { false },
@@ -428,7 +421,7 @@ final class DictationMultiPartTests: XCTestCase {
                 dismissPanel: {},
                 orderFrontPanel: {},
                 showError: onError,
-                showNotice: { _, _ in },
+                showNotice: onNotice,
                 showDiscarded: onDiscarded,
                 showProcessing: {},
                 showStartingMic: { _ in },

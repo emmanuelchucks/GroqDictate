@@ -47,4 +47,53 @@ public enum AudioClip {
         }
     }
 }
+
+/// What every surface uploads to Groq: 32 kbps AAC in an M4A at the recording's
+/// own sample rate, as the iPhone app records. It is a quarter of FLAC's size,
+/// and the wait after Stop is mostly the upload.
+public enum UploadAudio {
+    public static let bitRate = 32_000
+
+    public static func encode(_ source: URL, to destination: URL) throws {
+        try? FileManager.default.removeItem(at: destination)
+        do {
+            try write(source, to: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+    }
+
+    private static func write(_ source: URL, to destination: URL) throws {
+        let input = try AVAudioFile(forReading: source)
+        let format = input.processingFormat
+        guard input.length > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_384) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: format.sampleRate,
+            AVNumberOfChannelsKey: format.channelCount,
+            AVEncoderBitRateKey: bitRate,
+        ]
+        do {
+            // AVAudioFile finishes the M4A only when it's released, without reporting failure.
+            let output = try AVAudioFile(
+                forWriting: destination,
+                settings: settings,
+                commonFormat: format.commonFormat,
+                interleaved: format.isInterleaved
+            )
+            while input.framePosition < input.length {
+                try input.read(into: buffer)
+                guard buffer.frameLength > 0 else { break }
+                try output.write(from: buffer)
+            }
+        }
+        // So a half-written file never replaces the recording it came from.
+        guard try AVAudioFile(forReading: destination).length > 0 else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+}
 #endif

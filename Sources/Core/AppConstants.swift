@@ -14,11 +14,6 @@ enum AppConstants {
         static let apiNotificationName = Notification.Name("com.apple.accessibility.api")
     }
 
-    enum TempFiles {
-        static let wav = "groqdictate.wav"
-        static let flac = "groqdictate.flac"
-    }
-
     enum Diagnostics {
         static let debugDefaultsKey = "debug-logging-enabled"
         static let debugLoggingEnabled = ProcessInfo.processInfo.environment["GROQDICTATE_DEBUG"] == "1"
@@ -35,9 +30,6 @@ enum AppConstants {
 
     enum Timing {
         static let simulatedPasteDelay: TimeInterval = 0.2
-        static let noticeDuration: TimeInterval = 1.2
         static let autoPasteBlockedNoticeDuration: TimeInterval = 2.4
-        static let discardUndoDuration: TimeInterval = 5.0
-        static let undoableDiscardMinSeconds: TimeInterval = 10.0
     }
 }

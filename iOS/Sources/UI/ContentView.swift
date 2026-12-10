@@ -111,7 +111,7 @@ private struct RecorderDockHost: View {
         let elapsed = clock.elapsed
         switch model.lifecycle {
         case .recording:
-            return .recording(elapsed: elapsed)
+            return model.holdsStartingCue ? .starting(showsCaption: true) : .recording(elapsed: elapsed)
         case .interrupted:
             return .paused(elapsed: elapsed)
         case .resuming:
@@ -120,7 +120,9 @@ private struct RecorderDockHost: View {
             // Stop is saving the last part; it's transcribing from here on,
             // so the dock doesn't flash Ready in between.
             return .transcribing(duration: elapsed)
-        case .starting, .idle:
+        case .starting:
+            return .starting(showsCaption: model.startingCaptionShown)
+        case .idle:
             break
         }
         guard let session = model.stoppedSession else { return .ready }
@@ -195,7 +197,7 @@ private struct SessionRow: View {
         case .recording: return IOSAppStrings.Recording.recording
         case .interrupted: return "Paused safely"
         case .processing: return IOSAppStrings.Recording.transcribing
-        case .complete: return text.isEmpty ? IOSAppStrings.Errors.noSpeechDetected : text
+        case .complete: return text.isEmpty ? SharedStrings.noSpeech : text
         case .failed:
             if session.pendingCount == 1 { return "1 part ready to retry" }
             if session.pendingCount > 1 { return "\(session.pendingCount) parts ready to retry" }

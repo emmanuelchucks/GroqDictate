@@ -1,3 +1,4 @@
+import GroqDictateCore
 import SwiftUI
 import UIKit
 
@@ -22,19 +23,86 @@ enum EmberTheme {
     static let live = dynamic(dark: 0xF44C00, light: 0xE24400)
     static let need = dynamic(dark: 0xFFB224, light: 0xE08E00)
     static let needFill = Color(.sRGB, red: 1.0, green: 178.0 / 255.0, blue: 36.0 / 255.0, opacity: 1)
+    /// The waveform's warm ink, the Mac panel's in dark mode.
+    static let ink = dynamic(dark: 0xF3EFEA, light: 0x181615)
 }
 
-/// Hairline waveform drawn from the GroqDictate app icon for the idle record button.
-struct EmberHairlines: View {
+/// The app icon's hairline mark on the 88 pt record disc, in the dock and the keyboard.
+struct EmberMark: View {
     let color: Color
-    private let heights: [CGFloat] = [0.22, 0.46, 0.8, 0.56, 1.0, 0.68, 0.36, 0.6, 0.28]
+    private static let heights: [CGFloat] = [0.22, 0.46, 0.8, 0.56, 1.0, 0.68, 0.36, 0.6, 0.28]
 
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            ForEach(heights.indices, id: \.self) { index in
+        HStack(alignment: .center, spacing: 4.5) {
+            ForEach(Self.heights.indices, id: \.self) { index in
                 Capsule()
                     .fill(color)
-                    .frame(width: 2, height: 56 * heights[index])
+                    .frame(width: 2, height: 38 * Self.heights[index])
+            }
+        }
+    }
+}
+
+/// The hairline waveform the dock, the keyboard and the Mac panel share
+/// (`WaveformShape`): dots at rest, vermilion while live, the held take with a
+/// light passing over it while transcribing, dimmed ink once settled.
+struct HairlineWaveform: View {
+    enum Mode: Equatable {
+        case rest, live, sweep, held
+    }
+
+    let mode: Mode
+    let readings: [Float]
+    @State private var sweepStartedAt = Date()
+    /// The Canvas gets plain colours resolved here: given the dynamic colours
+    /// themselves, it drew nothing in light mode inside some keyboard hosts
+    /// (Reminders' New Reminder sheet on iOS 18).
+    @Environment(\.self) private var environment
+
+    var body: some View {
+        TimelineView(.animation(paused: mode != .sweep)) { timeline in
+            let sweepElapsed = max(0, timeline.date.timeIntervalSince(sweepStartedAt))
+            Canvas { context, size in
+                draw(in: &context, size: size, sweepElapsed: sweepElapsed)
+            }
+        }
+        .onChange(of: mode) { _, newMode in
+            if newMode == .sweep { sweepStartedAt = Date() }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func draw(in context: inout GraphicsContext, size: CGSize, sweepElapsed: TimeInterval) {
+        guard size.width > 8, size.height > 4 else { return }
+        let shapeMode: WaveformShape.Mode
+        switch mode {
+        case .rest: shapeMode = .rest
+        case .live: shapeMode = .live
+        case .sweep: shapeMode = .sweep(elapsed: sweepElapsed)
+        case .held: shapeMode = .held
+        }
+        let stroke = CGFloat(WaveformShape.strokeWidth)
+        let count = WaveformShape.barCount(width: size.width)
+        let bars = WaveformShape.bars(shapeMode, readings: readings, count: count)
+        let pitch = count > 1 ? (size.width - stroke) / CGFloat(count - 1) : 0
+        let midY = size.height / 2
+        let maxHalf = (size.height - stroke) / 2
+        let ink = Color(EmberTheme.ink.resolve(in: environment))
+        let live = Color(EmberTheme.live.resolve(in: environment))
+        let style = StrokeStyle(lineWidth: stroke, lineCap: .round)
+
+        for (index, bar) in bars.enumerated() {
+            let x = stroke / 2 + CGFloat(index) * pitch
+            let color = (bar.isLive ? live : ink).opacity(bar.opacity)
+            if bar.height == 0 {
+                let dot = CGRect(x: x - stroke / 2, y: midY - stroke / 2, width: stroke, height: stroke)
+                context.fill(Path(ellipseIn: dot), with: .color(color))
+            } else {
+                let half = max(stroke / 2, CGFloat(bar.height) * maxHalf)
+                var path = Path()
+                path.move(to: CGPoint(x: x, y: midY - half))
+                path.addLine(to: CGPoint(x: x, y: midY + half))
+                context.stroke(path, with: .color(color), style: style)
             }
         }
     }

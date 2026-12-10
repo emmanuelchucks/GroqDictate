@@ -108,16 +108,17 @@ final class TranscriptCleanupTests: XCTestCase {
             (31, 33, " Thank you."),
             (33, 35, " And the logs too."),
         ])
-        var asked: [ClosedRange<Double>] = []
+        let asked = Recorded<ClosedRange<Double>>()
         let recovered = await TranscriptCleanup.cleaned(
             transcript,
             voicedSeconds: { _ in [3, 1] },
             retranscribe: { range in
-                asked.append(range)
+                await asked.add(range)
                 return range.lowerBound < 10 ? " and the Wrangler config. " : "Thank you."
             }
         )
-        XCTAssertEqual(asked, [4...30, 31...33], "half a second either side, never into a neighbour")
+        let askedSorted = await asked.sorted
+        XCTAssertEqual(askedSorted, [4...30, 31...33], "half a second either side, never into a neighbour")
         XCTAssertEqual(recovered, "Can you check the build and the deploy logs? and the Wrangler config. Okay. Thank you. And the logs too.")
 
         let failed = await TranscriptCleanup.cleaned(transcript, voicedSeconds: { _ in [3, 1] }, retranscribe: { _ in nil })
@@ -132,16 +133,17 @@ final class TranscriptCleanupTests: XCTestCase {
             (6, 7, " Thank you."),
             (7, 10, " the global config for the whole team."),
         ])
-        var asked: [ClosedRange<Double>] = []
+        let asked = Recorded<ClosedRange<Double>>()
         let cleaned = await TranscriptCleanup.cleaned(
             transcript,
             voicedSeconds: { _ in [1, 1, 1] },
             retranscribe: { range in
-                asked.append(range)
+                await asked.add(range)
                 return " so the fixes you are suggesting to the"
             }
         )
-        XCTAssertEqual(asked, [4...7])
+        let askedSorted = await asked.sorted
+        XCTAssertEqual(askedSorted, [4...7])
         XCTAssertEqual(cleaned, "Can you check the build and the deploy logs? so the fixes you are suggesting to the global config for the whole team.")
     }
 
@@ -234,12 +236,13 @@ final class TranscriptCleanupTests: XCTestCase {
 
     func testAPhraseBesideAGapKeepsItsHalfSecond() async {
         let transcript = Self.transcript([(0, 2, " Hello there my friend."), (5, 6, " Thank you."), (9, 10, " Bye now and see you.")])
-        var asked: [ClosedRange<Double>] = []
+        let asked = Recorded<ClosedRange<Double>>()
         _ = await TranscriptCleanup.cleaned(transcript, voicedSeconds: { _ in [0, 1, 0] }, retranscribe: { range in
-            asked.append(range)
+            await asked.add(range)
             return nil
         })
-        XCTAssertEqual(asked, [4.5...6.5], "a gap has no words to stay out of")
+        let askedSorted = await asked.sorted
+        XCTAssertEqual(askedSorted, [4.5...6.5], "a gap has no words to stay out of")
     }
 
     func testAPhantomPhraseInTheAnswerIsLeftOut() async {
@@ -255,12 +258,26 @@ final class TranscriptCleanupTests: XCTestCase {
     func testAtMostFiveStretchesPerPartAreSentAgainTheOnesWithMostVoice() async {
         let parts = (0..<8).map { (Double($0 * 4), Double($0 * 4 + 1), " one two three.") }
         let transcript = Self.transcript(parts)
-        var asked: [Double] = []
+        let asked = Recorded<Double>()
         _ = await TranscriptCleanup.cleaned(transcript, voicedSeconds: { _ in [2.1, 3, 2.2, 3.1, 3.2, 3.3, 3.4] }, retranscribe: { range in
-            asked.append(range.lowerBound)
+            await asked.add(range.lowerBound)
             return nil
         })
-        XCTAssertEqual(asked, [5, 13, 17, 21, 25])
+        let askedSorted = await asked.sorted
+        XCTAssertEqual(askedSorted, [5, 13, 17, 21, 25])
+    }
+
+    func testStretchesAreSentTogetherAndAppliedInOrder() async {
+        let parts = (0..<3).map { (Double($0 * 4), Double($0 * 4 + 1), " one two three.") }
+        let transcript = Self.transcript(parts, duration: 12)
+        let started = ContinuousClock.now
+        let recovered = await TranscriptCleanup.cleaned(transcript, voicedSeconds: { _ in [3, 3, 3] }, retranscribe: { range in
+            // The first stretch answers last, so order comes from position, not arrival.
+            try? await Task.sleep(for: .milliseconds(412 - Int(range.lowerBound) * 12))
+            return " stretch \(Int(range.lowerBound)) has four words."
+        })
+        XCTAssertLessThan(ContinuousClock.now - started, .milliseconds(800), "one after another would take over a second")
+        XCTAssertEqual(recovered, "one two three. stretch 1 has four words. one two three. stretch 5 has four words. one two three. stretch 9 has four words.")
     }
 
     private static func transcript(_ parts: [(Double, Double, String)], duration: Double? = nil) -> GroqTranscript {
@@ -298,4 +315,18 @@ final class TranscriptCleanupTests: XCTestCase {
         XCTAssertEqual(fixes.apply(to: "grogs and groggy stay"), "grogs and groggy stay")
         XCTAssertEqual(SpellingFixes("").apply(to: "grog"), "grog")
     }
+}
+
+/// What a cleanup closure was asked, safe to record from stretches sent together.
+private actor Recorded<Value> {
+    private var values: [Value] = []
+    func add(_ value: Value) { values.append(value) }
+}
+
+private extension Recorded where Value == Double {
+    var sorted: [Double] { values.sorted() }
+}
+
+private extension Recorded where Value == ClosedRange<Double> {
+    var sorted: [ClosedRange<Double>] { values.sorted { $0.lowerBound < $1.lowerBound } }
 }

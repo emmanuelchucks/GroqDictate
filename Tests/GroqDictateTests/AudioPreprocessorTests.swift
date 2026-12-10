@@ -3,79 +3,30 @@ import XCTest
 @testable import GroqDictate
 
 final class AudioPreprocessorTests: XCTestCase {
-    func testProcessRecording_leavesSmallWAVUntouched() throws {
-        let originalSamples = silentSamples(milliseconds: 300)
-            + speechSamples(milliseconds: 500)
-            + silentSamples(milliseconds: 300)
-        let wavURL = try writeWAV(samples: originalSamples)
-        let preprocessor = DefaultAudioPreprocessor(compressionThresholdBytes: .max)
+    func testProcessRecording_storesAnAACPartAndDropsTheWAV() throws {
+        let wavURL = try writeWAV(samples: silentSamples(milliseconds: 300) + speechSamples(milliseconds: 2_000) + silentSamples(milliseconds: 300))
+        let uploadURL = wavURL.deletingPathExtension().appendingPathExtension("m4a")
 
-        let outputURL = preprocessor.processRecording(
-            wavURL: wavURL,
-            compressedOutputURL: wavURL.deletingPathExtension().appendingPathExtension("flac")
-        )
+        let outputURL = DefaultAudioPreprocessor().processRecording(wavURL: wavURL, compressedOutputURL: uploadURL)
 
-        XCTAssertEqual(outputURL, wavURL)
-        XCTAssertEqual(readSamples(from: wavURL), originalSamples)
-    }
-
-    func testProcessRecording_preservesLeadingAndTrailingSpeech() throws {
-        let originalSamples = speechSamples(milliseconds: 120, amplitude: 900)
-            + silentSamples(milliseconds: 200)
-            + speechSamples(milliseconds: 120, amplitude: 900)
-        let wavURL = try writeWAV(samples: originalSamples)
-        let preprocessor = DefaultAudioPreprocessor(compressionThresholdBytes: .max)
-
-        _ = preprocessor.processRecording(
-            wavURL: wavURL,
-            compressedOutputURL: wavURL.deletingPathExtension().appendingPathExtension("flac")
-        )
-
-        XCTAssertEqual(readSamples(from: wavURL), originalSamples)
-    }
-
-    func testProcessRecording_returnsCompressedOutputWhenCompressionSucceeds() throws {
-        let wavURL = try writeWAV(samples: speechSamples(milliseconds: 400))
-        let compressedOutputURL = wavURL.deletingPathExtension().appendingPathExtension("flac")
-        let preprocessor = DefaultAudioPreprocessor(
-            compressionThresholdBytes: 1,
-            compressionHandler: { _, outputURL in
-                do {
-                    try Data("flac".utf8).write(to: outputURL)
-                    return true
-                } catch {
-                    XCTFail("Expected test compression output to be writable: \(error)")
-                    return false
-                }
-            }
-        )
-
-        let outputURL = preprocessor.processRecording(
-            wavURL: wavURL,
-            compressedOutputURL: compressedOutputURL
-        )
-
-        XCTAssertEqual(outputURL, compressedOutputURL)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: compressedOutputURL.path))
+        XCTAssertEqual(outputURL, uploadURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: uploadURL.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: wavURL.path))
     }
 
-    func testProcessRecording_keepsWAVWhenCompressionFails() throws {
+    func testProcessRecording_keepsWAVWhenEncodingFails() throws {
         let wavURL = try writeWAV(samples: speechSamples(milliseconds: 400))
-        let compressedOutputURL = wavURL.deletingPathExtension().appendingPathExtension("flac")
-        let preprocessor = DefaultAudioPreprocessor(
-            compressionThresholdBytes: 1,
-            compressionHandler: { _, _ in false }
-        )
+        let uploadURL = wavURL.deletingPathExtension().appendingPathExtension("m4a")
+        let preprocessor = DefaultAudioPreprocessor(encode: { _, output in
+            try Data("half".utf8).write(to: output)
+            throw CocoaError(.fileWriteUnknown)
+        })
 
-        let outputURL = preprocessor.processRecording(
-            wavURL: wavURL,
-            compressedOutputURL: compressedOutputURL
-        )
+        let outputURL = preprocessor.processRecording(wavURL: wavURL, compressedOutputURL: uploadURL)
 
         XCTAssertEqual(outputURL, wavURL)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: wavURL.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: compressedOutputURL.path))
+        XCTAssertEqual(readSamples(from: wavURL), speechSamples(milliseconds: 400))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: uploadURL.path))
     }
 
     private func writeWAV(samples: [Int16]) throws -> URL {

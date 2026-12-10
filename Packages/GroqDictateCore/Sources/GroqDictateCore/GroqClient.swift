@@ -63,6 +63,9 @@ public struct GroqClient: Sendable {
     public typealias TaskDelegateFactory = @Sendable (UUID, Int) -> URLSessionTaskDelegate?
 
     public static let endpoint = URL(string: "https://api.groq.com/openai/v1/audio/transcriptions")!
+    /// Large v3 everywhere: on real dictations Turbo changed about one word in
+    /// ten, mostly wrongly, and answered no faster, since the upload dominates.
+    public static let model = "whisper-large-v3"
     public static let warmupURL = URL(string: "https://api.groq.com")!
 
     public let policy: Policy
@@ -103,11 +106,11 @@ public struct GroqClient: Sendable {
     public func transcribe(
         fileURL: URL,
         apiKey: String,
-        model: String = GroqModelOption.defaultModelID,
         prompt: String = "",
         onEvent: EventHandler? = nil,
         makeTaskDelegate: TaskDelegateFactory? = nil
     ) async throws -> GroqTranscript {
+        try Task.checkCancellation()
         let uploadURL = try await Self.uploadableFile(for: fileURL)
         defer { if uploadURL != fileURL { try? FileManager.default.removeItem(at: uploadURL) } }
 
@@ -126,7 +129,6 @@ public struct GroqClient: Sendable {
                 let transcript = try await performAttempt(
                     fileURL: uploadURL,
                     apiKey: apiKey,
-                    model: model,
                     prompt: prompt,
                     requestID: requestID,
                     attempt: attempt,
@@ -192,7 +194,6 @@ public struct GroqClient: Sendable {
     private func performAttempt(
         fileURL: URL,
         apiKey: String,
-        model: String,
         prompt: String,
         requestID: UUID,
         attempt: Int,
@@ -209,7 +210,6 @@ public struct GroqClient: Sendable {
             fileData: try Data(contentsOf: fileURL, options: .mappedIfSafe),
             filename: fileInfo.filename,
             mimeType: fileInfo.mimeType,
-            model: model,
             prompt: prompt,
             boundary: boundary
         )
@@ -275,7 +275,6 @@ public struct GroqClient: Sendable {
         fileData: Data,
         filename: String,
         mimeType: String,
-        model: String,
         prompt: String = "",
         boundary: String
     ) -> Data {
@@ -444,17 +443,30 @@ public struct GroqClient: Sendable {
         attempt == 1 ? 1.0 : 3.0
     }
 
-    /// Groq takes M4A/WAV/FLAC but not raw AAC (ADTS), so ADTS files are
-    /// rewrapped into a temporary M4A without re-encoding.
+    /// Every surface uploads 32 kbps AAC in an M4A (`UploadAudio`): an ADTS take
+    /// is rewrapped without re-encoding, an M4A goes as it is, and anything else
+    /// is encoded. If encoding fails, the original goes up instead.
     private static func uploadableFile(for fileURL: URL) async throws -> URL {
-        guard fileURL.pathExtension.lowercased() == "aac" else { return fileURL }
         let output = FileManager.default.temporaryDirectory
-            .appendingPathComponent("groqdictate-rewrap-\(UUID().uuidString).m4a")
-        do {
-            try await AudioClip.rewrapToM4A(from: fileURL, to: output)
-            return output
-        } catch {
-            throw GroqError.unreadableAudio
+            .appendingPathComponent("groqdictate-upload-\(UUID().uuidString).m4a")
+        switch fileURL.pathExtension.lowercased() {
+        case "m4a", "mp4":
+            return fileURL
+        case "aac":
+            do {
+                try await AudioClip.rewrapToM4A(from: fileURL, to: output)
+                return output
+            } catch {
+                throw GroqError.unreadableAudio
+            }
+        default:
+            do {
+                try UploadAudio.encode(fileURL, to: output)
+                return output
+            } catch {
+                try? FileManager.default.removeItem(at: output)
+                return fileURL
+            }
         }
     }
 }

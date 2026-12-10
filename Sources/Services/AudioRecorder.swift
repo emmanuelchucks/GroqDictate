@@ -120,8 +120,8 @@ final class AudioRecorder {
             directoryURL.appendingPathComponent(String(format: "part-%02d.wav", index), isDirectory: false)
         }
 
-        func flacURL(forPart index: Int) -> URL {
-            directoryURL.appendingPathComponent(String(format: "part-%02d.flac", index), isDirectory: false)
+        func uploadURL(forPart index: Int) -> URL {
+            directoryURL.appendingPathComponent(String(format: "part-%02d.m4a", index), isDirectory: false)
         }
     }
 
@@ -129,7 +129,7 @@ final class AudioRecorder {
         let session: RecordingSession
         let index: Int
         let wavURL: URL
-        let flacURL: URL
+        let uploadURL: URL
         let group: DispatchGroup
     }
 
@@ -398,8 +398,7 @@ final class AudioRecorder {
             }
         }
 
-        let rms = min(sqrt(sumSquares / Float(max(sampleCount, 1))) * 3, 1)
-        setLevel(rms)
+        setLevel(LoudnessScale.mic.level(rms: sqrt(sumSquares / Float(max(sampleCount, 1)))))
 
         let processedPCMData = Data(bytes: buffer.pointee.mAudioData, count: byteCount)
         var shouldCompleteStopDrain = false
@@ -530,7 +529,7 @@ final class AudioRecorder {
         guard let session = currentSession else { return nil }
         let completedIndex = currentPartIndex
         let completedWavURL = session.wavURL(forPart: completedIndex)
-        let completedFlacURL = session.flacURL(forPart: completedIndex)
+        let completedUploadURL = session.uploadURL(forPart: completedIndex)
 
         finalizeWAVHeader()
         try? fileHandle?.close()
@@ -557,7 +556,7 @@ final class AudioRecorder {
             session: session,
             index: completedIndex,
             wavURL: completedWavURL,
-            flacURL: completedFlacURL,
+            uploadURL: completedUploadURL,
             group: group
         )
     }
@@ -572,7 +571,7 @@ final class AudioRecorder {
         DispatchQueue.global(qos: .userInitiated).async {
             let outputURL = self.audioPreprocessor.processRecording(
                 wavURL: part.wavURL,
-                compressedOutputURL: part.flacURL
+                compressedOutputURL: part.uploadURL
             )
             self.preserveCompressedAudio(session: part.session, sourceURL: outputURL, phase: "upload-\(part.index)")
             DispatchQueue.main.async {
@@ -593,11 +592,11 @@ final class AudioRecorder {
         completion: @escaping (RecordedPart?) -> Void
     ) {
         let wavURL = session.wavURL(forPart: index)
-        let flacURL = session.flacURL(forPart: index)
+        let uploadURL = session.uploadURL(forPart: index)
         DispatchQueue.global(qos: .userInitiated).async {
             let outputURL = self.audioPreprocessor.processRecording(
                 wavURL: wavURL,
-                compressedOutputURL: flacURL
+                compressedOutputURL: uploadURL
             )
             self.preserveCompressedAudio(session: session, sourceURL: outputURL, phase: "upload-\(index)")
             group.notify(queue: .main) {
@@ -960,7 +959,7 @@ final class AudioRecorder {
         guard FileManager.default.fileExists(atPath: sourceURL.path) else { return }
 
         let capturesDirectory = AppConstants.Diagnostics.audioCapturesDirectory
-        let fileExtension = sourceURL.pathExtension.isEmpty ? "flac" : sourceURL.pathExtension
+        let fileExtension = sourceURL.pathExtension.isEmpty ? "m4a" : sourceURL.pathExtension
         let destinationURL = capturesDirectory
             .appendingPathComponent("\(session.id.uuidString)-\(phase).\(fileExtension)", isDirectory: false)
 

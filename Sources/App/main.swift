@@ -108,8 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             level: .audit,
             values: [
                 "input_gain": String(format: "%.1f", config.inputGain),
-                "mic_selected": config.micUID == nil ? "false" : "true",
-                "model": config.model
+                "mic_selected": config.micUID == nil ? "false" : "true"
             ]
         )
     }
@@ -470,14 +469,19 @@ private enum QARenderRunner {
         panel.waveformView.applyQASnapshot(recordingLevels: sampleLevels, durationSeconds: 614, completedParts: 2)
         snapView2x(panel.waveformView, "s02b_panel_recording_parts.png")
 
-        // s03: Transcribing (Ember 320x86, white sweeping hairlines + Transcribing + esc)
-        panel.waveformView.applyQASnapshot(processingPhase: 0.55, durationSeconds: 14)
+        // s03: Transcribing (Ember 320x86, the take's held hairlines with a light sweeping over + Transcribing + esc)
+        panel.waveformView.applyQASnapshot(processingLevels: sampleLevels, durationSeconds: 14)
         snapView2x(panel.waveformView, "s03_panel_transcribing.png")
 
         // s04: Copied (same 320x86, settled hairlines + white check + Copied)
         panel.waveformView.applyQASnapshot(settledLevels: sampleLevels, durationSeconds: 14)
         panel.waveformView.showNotice(AppStrings.Panel.copiedToClipboard, tone: .success)
         snapView2x(panel.waveformView, "s04_panel_copied.png")
+
+        // s04n: No speech (dotted line, no symbol, nothing to retry)
+        panel.waveformView.applyQASnapshot(settledLevels: [], durationSeconds: 3)
+        panel.waveformView.showNotice(SharedStrings.noSpeech, tone: .quiet)
+        snapView2x(panel.waveformView, "s04n_panel_no_speech.png")
 
         // s05: Auto-paste blocked (same 320x86, settled hairlines + white check + Copied · press ⌘V)
         panel.waveformView.applyQASnapshot(settledLevels: sampleLevels, durationSeconds: 14)
@@ -490,12 +494,12 @@ private enum QARenderRunner {
 
         // s06: Error with single Retry pill (same 320x86, frozen dimmed bars + orange dot + Check connection + Retry)
         panel.waveformView.applyQASnapshot(settledLevels: sampleLevels, durationSeconds: 14)
-        panel.waveformView.showError(AppStrings.Errors.networkUnavailable, action: .retry)
+        panel.waveformView.showError(GroqError.networkUnavailable.presentation.message, action: .retry)
         snapView2x(panel.waveformView, "s06_panel_error_retry.png")
 
         // s07: Error with single Settings pill
         panel.waveformView.applyQASnapshot(settledLevels: [], durationSeconds: 0)
-        panel.waveformView.showError(AppStrings.Errors.invalidKey, action: .settings)
+        panel.waveformView.showError(GroqError.invalidKey.presentation.message, action: .settings)
         snapView2x(panel.waveformView, "s07_panel_error_settings.png")
 
         // s08: Recording panel over light backdrop
@@ -564,7 +568,6 @@ private enum QARenderRunner {
     private static func makeQAController() -> SetupConfigurationController {
         SetupConfigurationController(
             loadAPIKey: { "gsk_example_placeholder_key_for_qa" },
-            loadSelectedModelID: { "whisper-large-v3" },
             loadSelectedMicrophoneID: { "BlackHole2ch_UID" },
             loadInputGain: { 1.5 },
             loadInputDevices: {
@@ -574,7 +577,7 @@ private enum QARenderRunner {
                 ]
             },
             saveAPIKey: { _ in },
-            savePreferences: { _, _, _ in },
+            savePreferences: { _, _ in },
             loadSpellingFixes: {
                 "Celedom: Celadon, Celedon\nGroqDictate: grog dictate, grok dictate\nGroq: grog, grok"
             }

@@ -28,32 +28,8 @@ public struct GroqTranscript: Equatable, Sendable {
     }
 }
 
-public struct GroqModelOption: Equatable, Sendable {
-    public let id: String
-    public let title: String
-
-    public init(id: String, title: String) {
-        self.id = id
-        self.title = title
-    }
-
-    public static let defaultModelID = "whisper-large-v3"
-
-    public static let all: [GroqModelOption] = [
-        GroqModelOption(id: "whisper-large-v3", title: "Whisper Large V3 (most accurate)"),
-        GroqModelOption(id: "whisper-large-v3-turbo", title: "Whisper Large V3 Turbo"),
-    ]
-
-    public static func resolvedModelID(_ storedValue: String?) -> String {
-        guard let storedValue, all.contains(where: { $0.id == storedValue }) else {
-            return defaultModelID
-        }
-        return storedValue
-    }
-}
-
-/// Typed transcription failure shared by macOS and iOS. User-facing copy
-/// belongs to each app's string table, not to the core transport.
+/// Typed transcription failure shared by macOS and iOS. What each one shows
+/// is `presentation`, in `TranscriptionMessages.swift`.
 public enum GroqError: Error, Equatable, Sendable {
     case invalidKey
     case accountRestricted
@@ -69,7 +45,6 @@ public enum GroqError: Error, Equatable, Sendable {
     case serverUnavailable
     case timedOut
     case networkUnavailable
-    case emptyTranscription
     case decodingFailed
     case other(String)
 
@@ -89,7 +64,6 @@ public enum GroqError: Error, Equatable, Sendable {
         case .serverUnavailable: return "server_error"
         case .timedOut: return "timed_out"
         case .networkUnavailable: return "network_unavailable"
-        case .emptyTranscription: return "empty_transcription"
         case .decodingFailed: return "decoding_failed"
         case .other: return "other"
         }
@@ -105,17 +79,6 @@ public enum GroqError: Error, Equatable, Sendable {
             return message.isEmpty ? nil : message
         default:
             return nil
-        }
-    }
-
-    public var isRetryable: Bool {
-        switch self {
-        case .rateLimited, .serverUnavailable, .timedOut, .emptyTranscription,
-             .failedDependency, .capacityExceeded, .networkUnavailable:
-            return true
-        case .invalidKey, .accountRestricted, .forbidden, .badRequest, .notFound,
-             .fileTooLarge, .unprocessable, .unreadableAudio, .decodingFailed, .other:
-            return false
         }
     }
 }

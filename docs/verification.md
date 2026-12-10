@@ -64,8 +64,9 @@ Run these on the physical target before treating the iPhone app as reliable:
 8. Stop after returning from a locked/background recording and confirm no paused or Resume state appears during finalization.
 9. Save spelling fixes and confirm the transcript, list row, clipboard and notification show the fixed names; confirm "Copy original" appears only on a recording where a phantom phrase was removed.
 9a. Cancel while recording: a take under 10 seconds goes straight back to Ready with no row; a longer one shows Discarded with Undo, its row hidden, and is gone 5 seconds later; a longer one with Undo transcribes and copies as Stop would.
-10. Keyboard: in another app's text field, dictate with the GroqDictate keyboard and confirm the text is inserted at the cursor (with a space after an existing word) and on the clipboard; close the keyboard mid-take and confirm it reopens with Retry, which inserts the take; Cancel while recording inserts nothing, and Undo right after an insert removes exactly what went in.
-11. Human-review the compact UI, waveform branding, copy tone, and recording-state clarity. A simulator has no microphone: a Debug build launched with `-qa-recorder ready|recording|paused|resuming|transcribing|copied|nospeech|failed` shows that recorder state for screenshots.
+10. Keyboard: in another app's text field, dictate with the GroqDictate keyboard and confirm the text is inserted at the cursor (with a space after an existing word) and on the clipboard; close the keyboard mid-take and confirm it reopens with the take's waveform, length and Retry, which inserts the take; Cancel on a take under 10 seconds goes straight back to Ready, and on a longer one shows Discarded with Undo, which inserts it, or is gone 5 seconds later; Undo right after an insert removes exactly what went in; a silent take shows "No speech detected" with no Retry.
+11. Human-review the compact UI, waveform branding, copy tone, and recording-state clarity. A simulator has no microphone: a Debug build launched with `-qa-recorder ready|starting|recording|paused|resuming|transcribing|copied|nospeech|failed|discarded` shows that recorder state for screenshots.
+12. On the iPhone, the Mac and in the keyboard: a quick start goes from Ready straight to Recording with no "Starting…" frame, Transcribing holds the take's own bars (not a fixed shape) under the passing light, and the bars move with speech at the same pace on all three.
 
 ## macOS manual checks
 
@@ -81,6 +82,9 @@ Run these against a Debug or release-candidate build when the touched area warra
 6. Confirm the transcript auto-pastes when permissions allow it.
 7. Confirm the transcript remains in the clipboard / clipboard history after auto-paste.
 8. Press `Esc` while recording and while processing; confirm the panel dismisses and late work is ignored.
+9. Record speech, stop, and confirm Transcribing shows the take's own bars, the same shape Recording ended on; a quick mic goes straight to Recording without "Starting…" (`audio_recording_first_live_buffer` in `diagnostics.jsonl` gives the start time).
+10. Record a few seconds of silence and confirm "No speech detected" shows with no Retry, then clears.
+11. In `diagnostics.jsonl`, `audio_preprocess` shows `output_format=m4a` for each part.
 
 ### How it looks
 
@@ -94,7 +98,7 @@ Judge Mac UI on the pixels the Mac it lives on really draws: a 1920×1080 monito
 
 1. Open Settings from the menu bar.
 2. Confirm the API key field is focused immediately when no key is saved (and unfocused when a key is already configured).
-3. Change model, microphone, or gain; save; reopen Settings; confirm values persist.
+3. Change microphone or gain; save; reopen Settings; confirm values persist.
 4. Close Settings with the window close button after unsaved edits; confirm previous values remain unchanged.
 5. Verify local key validation on Save (no network round trip):
    - empty key is blocked;

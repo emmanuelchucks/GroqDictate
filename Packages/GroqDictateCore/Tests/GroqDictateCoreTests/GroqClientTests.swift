@@ -22,7 +22,6 @@ final class GroqClientTests: XCTestCase {
             fileData: Data("RIFF".utf8),
             filename: "audio.wav",
             mimeType: "audio/wav",
-            model: GroqModelOption.defaultModelID,
             prompt: "previous words",
             boundary: "test-boundary"
         )
@@ -33,6 +32,7 @@ final class GroqClientTests: XCTestCase {
         XCTAssertTrue(text.contains("name=\"response_format\"\r\n\r\nverbose_json"))
         XCTAssertTrue(text.contains("name=\"temperature\"\r\n\r\n0"))
         XCTAssertTrue(text.contains("name=\"prompt\"\r\n\r\nprevious words"))
+        XCTAssertEqual(text.components(separatedBy: "name=\"prompt\"").count - 1, 1)
         XCTAssertTrue(text.contains("name=\"file\"; filename=\"audio.wav\""))
         XCTAssertTrue(text.contains("Content-Type: audio/wav"))
 
@@ -40,7 +40,6 @@ final class GroqClientTests: XCTestCase {
             fileData: Data("fLaC".utf8),
             filename: "audio.flac",
             mimeType: "audio/flac",
-            model: "whisper-large-v3-turbo",
             boundary: "test-boundary"
         )
         let textNoPrompt = String(decoding: withoutPrompt, as: UTF8.self)
@@ -80,10 +79,10 @@ final class GroqClientTests: XCTestCase {
         XCTAssertEqual(try GroqClient.extractTranscript(from: emptyText).text, "")
     }
 
-    func testExtractTranscript_throwsNonRetryableDecodingFailedOnInvalidJSON() {
+    func testExtractTranscript_throwsDecodingFailedWithNoRetryOnInvalidJSON() {
         XCTAssertThrowsError(try GroqClient.extractTranscript(from: Data("not-json".utf8))) { error in
             XCTAssertEqual(error as? GroqError, .decodingFailed)
-            XCTAssertFalse(GroqError.decodingFailed.isRetryable)
+            XCTAssertEqual(GroqError.decodingFailed.presentation.remedy, .nothing)
         }
     }
 
@@ -100,7 +99,7 @@ final class GroqClientTests: XCTestCase {
         let body = Data("{\"error\":{\"code\":\"invalid_media_file\",\"message\":\"Could not decode audio\"}}".utf8)
         let result = GroqClient.mapHTTPError(status: 400, response: makeResponse(status: 400), body: body)
         XCTAssertEqual(result, .unreadableAudio)
-        XCTAssertFalse(result.isRetryable)
+        XCTAssertEqual(result.presentation, ErrorPresentation(message: "Couldn't read the audio", remedy: .nothing))
     }
 
     func testMapHTTPError_forbiddenRestrictedBecomesAccountRestricted() {

@@ -183,7 +183,7 @@ public enum TranscriptCleanup {
         _ transcript: GroqTranscript,
         prompt: String = "",
         voicedSeconds: ([ClosedRange<Double>]) async -> [Double]?,
-        retranscribe: (ClosedRange<Double>) async -> String? = { _ in nil }
+        retranscribe: @escaping @Sendable (ClosedRange<Double>) async -> String? = { _ in nil }
     ) async -> String {
         var segments = filling(gapsIn: transcript.segments, duration: transcript.duration)
         guard text(of: segments, removing: []) == transcript.text else { return transcript.text }
@@ -210,12 +210,22 @@ public enum TranscriptCleanup {
         }
         let byVoice = runs(of: resend.map(\.0)).sorted { voiceIn($0) > voiceIn($1) }
         let chosen = byVoice.prefix(maximumResends).sorted { $0.lowerBound < $1.lowerBound }
+        // The stretches go to Groq together; their answers are applied in order.
+        let stretches = chosen.map { stretch(of: $0, in: segments) }
+        let answers = await withTaskGroup(of: (Int, String?).self) { group in
+            for (index, range) in stretches.enumerated() {
+                group.addTask { (index, await retranscribe(range)) }
+            }
+            var answers = [String?](repeating: nil, count: stretches.count)
+            for await (index, answer) in group { answers[index] = answer }
+            return answers
+        }
         var replaced = false
-        for run in chosen {
+        for (run, answer) in zip(chosen, answers) {
             let kept = segments.indices.filter { !removed.contains($0) }
             let before = kept.filter { $0 < run.lowerBound }.map { segments[$0].text }.joined()
             let after = kept.filter { $0 > run.upperBound }.map { segments[$0].text }.joined()
-            let answer = await retranscribe(stretch(of: run, in: segments)) ?? ""
+            let answer = answer ?? ""
             let words = PhantomPhrases.trimmed(trimmingRepeats(of: answer, before: before, after: after))
             let userWords = run.filter { !removable.contains($0) }.map { wordCount(segments[$0].text) }.reduce(0, +)
             guard !PhantomPhrases.matchesWhole(words), wordCount(words) > userWords else { continue }

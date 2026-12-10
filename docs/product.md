@@ -19,13 +19,13 @@ Decided (Dec 2026):
 - A part cut off by the app being killed mid-recording must stay recoverable.
 - Audio retention ("Keep audio": 14 days default, 30 days, or forever): compressed audio for completed recordings is pruned automatically after the retention window while transcripts stay forever. Unfinished or failed recordings keep their audio until resolved. On the Mac, which has no list of recordings, a take is resolved once it is transcribed or discarded; one that failed and was dismissed, or was cut off by a quit, keeps its copy in `Diagnostics/AudioCaptures`.
 - Ember on system parts, two signal colours only: vermilion (`#F44C00` / `#E24400`) while the mic is open (and on the iPhone idle button hairlines), amber (`#FFB224` / `#E08E00`) only as a symbol, paused-button border, or Resume fill when attention is needed (never colouring text), and system ink/labels for everything else (no blue or green). System San Francisco typeface throughout.
-- The iPhone recorder sits at the bottom of the screen, under the thumb, with the list above it. It reads like the keyboard and the Mac panel, with no card: on the page's left margin the timer, the hairline waveform and a status line, and the keyboard's record disc under the right thumb. Nothing moves or changes height between states: every line is always laid out (the timer shows 0:00 at rest), and Resume or Retry take one fixed slot at the end of the status line, beside the state or failure reason they answer. The waveform is vermilion live while recording, grey with a sweep while transcribing, and keeps the take's shape after. While recording, that slot holds Cancel, which works like Esc on the Mac: a take of 10 seconds or more (or with finished parts) shows Discarded with Undo for 5 seconds, and Undo keeps it as Stop would; a shorter one is dropped at once. It follows the recording just stopped until it's copied (a few seconds later it settles to Ready) or fails (it stays, with Retry); starting a new one takes it over. The list leads with each recording's transcript.
+- The iPhone recorder sits at the bottom of the screen, under the thumb, with the list above it. It reads like the keyboard and the Mac panel, with no card: on the page's left margin the timer, the hairline waveform and a status line, and the keyboard's record disc under the right thumb. Nothing moves or changes height between states: every line is always laid out (the timer shows 0:00 at rest), and Resume or Retry take one fixed slot at the end of the status line, beside the state or failure reason they answer. The waveform is vermilion live while recording; once the take stops it holds the take's own last few seconds of readings, grey with a light passing over it while transcribing and still after, and a take that heard nothing is a dotted line. Record shows "Starting…" only when the mic is slow to open: a mic live within 0.3 seconds goes straight to Recording, and once Starting shows it stays half a second, so it never flickers. While recording, that slot holds Cancel, which works like Esc on the Mac: a take of 10 seconds or more (or with finished parts) shows Discarded with Undo for 5 seconds, and Undo keeps it as Stop would; a shorter one is dropped at once. It follows the recording just stopped until it's copied (2 seconds later it settles to Ready), has no speech (a calm "No speech detected" with nothing to retry: Groq answers the same audio the same way) or fails (it stays, with Retry); starting a new one takes it over. The list leads with each recording's transcript.
 - The iPhone's faster entry is a keyboard: switch to it with the globe key, tap to record, tap to stop, and the text goes in at the cursor without leaving the app (it needs Full Access for the microphone and network). The app stays the place for long or important recordings. It adds to Apple's keyboard rather than replacing it, so swipe typing stays one globe tap away.
-- The keyboard is the app's recorder dock over one bar of keys: a card with the timer, hairline waveform and status beside the record disc, and below it delete, space and return. Cancel, Undo after an insert, and Retry take the one slot at the end of the status line, as in the dock; a failed take keeps its waveform beside the reason. Delete sits at the far left, away from return, so a slip off delete can't hit return. Every key keeps its place in every state, and delete, space and return work in every state too, also while a take records or transcribes; the transcript goes in wherever the cursor is when it's ready.
+- The keyboard is the app's recorder dock over one bar of keys: a card with the timer, hairline waveform and status beside the record disc, and below it delete, space and return. Cancel, Undo and Retry take the one slot at the end of the status line, as in the dock: Cancel on a take of 10 seconds or more shows Discarded with Undo for 5 seconds (a shorter one is dropped at once), Undo also takes back the last insert, and Inserted or No speech shows for 2 seconds. A failed take keeps its waveform and length beside the reason, also when the keyboard is reopened for Retry. Delete sits at the far left, away from return, so a slip off delete can't hit return. Every key keeps its place in every state, and delete, space and return work in every state too, also while a take records or transcribes; the transcript goes in wherever the cursor is when it's ready.
 - Screens use the system's own containers and margins: a recording's transcript is plain text on the page, not a card, and the Mac Settings window is the system's grouped form, the same as System Settings and Call Assist's Settings: one level of grouping, nothing hand-drawn round sections or controls.
-- On macOS, `Esc` stops immediately; for takes of 10 seconds or more (or with rolled parts), audio is held for 5 seconds with `Discarded M:SS` / `Right ⌘ to undo` before permanent deletion. Idle `Right ⌘` is ignored while Call Assist holds an active call sentinel.
+- On macOS, `Esc` stops immediately; for takes of 10 seconds or more (or with rolled parts), audio is held for 5 seconds with `Discarded M:SS` / `Right ⌘ to undo` before permanent deletion. The panel's waveform, Starting rule and wording are the iPhone's: Transcribing holds the take's own bars under the passing light, Copied shows for 1.2 seconds (the panel sits over the app being typed into), and a take with no speech shows "No speech detected" with nothing to retry. Idle `Right ⌘` is ignored while Call Assist holds an active call sentinel.
 
-The iPhone app shares the macOS waveform icon, Ember two-signal palette, and compact, calm error language while staying native to iOS system controls and light/dark appearance.
+The iPhone app shares the macOS waveform icon, Ember two-signal palette, and the same short error lines (one shared table, never Groq's own text) while staying native to iOS system controls and light/dark appearance.
 
 ## macOS core workflow
 
@@ -69,7 +69,7 @@ In scope:
 - Right Command start/stop.
 - Esc cancel/dismiss where macOS allows it.
 - Groq cloud speech-to-text.
-- A compact Settings window for API key, model, microphone, and gain.
+- A compact Settings window for API key, microphone, and gain.
 - Diagnostics that help explain real failures without exposing secrets or transcript text.
 
 Out of scope unless explicitly reprioritized:
@@ -77,15 +77,15 @@ Out of scope unless explicitly reprioritized:
 - Always-on meeting transcription.
 - Local/offline speech models.
 - Broad multi-provider configuration.
-- Large model/language management UI.
+- Model or language choice in Settings.
 - Automatic previous-clipboard restoration.
 - Complex multi-window app surfaces.
 
 ## Groq STT product choices
 
 - Use Groq cloud STT as the primary transcription path.
-- Prefer `whisper-large-v3` as the default model because dictation quality matters more than the small latency/cost win.
-- Keep `whisper-large-v3-turbo` as the fast/cheap option.
+- Use `whisper-large-v3` everywhere, with no model setting: on his own recordings Turbo changed about one word in ten, mostly wrongly, and answered no faster, since the upload is most of the wait.
+- Upload 32 kbps AAC (M4A) from every surface: about a quarter of FLAC's size, with text on real dictations that matched lossless as often as not.
 - Do not keep the Distil Whisper option in the normal app.
 - Send `language = en` by default for better English dictation accuracy and latency.
 - Keep `temperature = 0`; Groq recommends the default `0` for transcription/translation, and predictable dictation is the desired behavior.

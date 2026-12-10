@@ -22,36 +22,6 @@ final class RecordingLifecycleAndPromptTests: XCTestCase {
         XCTAssertEqual(TimeInterval(3_723).formattedDuration, "1:02:03")
     }
 
-    func testMultipartBodyIncludesPromptExactlyOnce() throws {
-        let body = GroqClient.makeMultipartBody(
-            fileData: Data("audio".utf8),
-            filename: "audio.m4a",
-            mimeType: "audio/mp4",
-            model: "whisper-large-v3",
-            prompt: "so we ship it.",
-            boundary: "TestBoundary"
-        )
-        let text = try XCTUnwrap(String(data: body, encoding: .utf8))
-
-        XCTAssertEqual(text.components(separatedBy: "name=\"prompt\"").count - 1, 1)
-        XCTAssertTrue(text.contains("\r\n\r\nso we ship it.\r\n"))
-        XCTAssertTrue(text.contains("name=\"file\"; filename=\"audio.m4a\""))
-    }
-
-    func testMultipartBodyOmitsEmptyPrompt() throws {
-        let body = GroqClient.makeMultipartBody(
-            fileData: Data("audio".utf8),
-            filename: "audio.m4a",
-            mimeType: "audio/mp4",
-            model: "whisper-large-v3",
-            prompt: "",
-            boundary: "TestBoundary"
-        )
-        let text = try XCTUnwrap(String(data: body, encoding: .utf8))
-
-        XCTAssertFalse(text.contains("name=\"prompt\""))
-    }
-
     func testAutomaticClipboardTextRequiresCompletedNonblankTranscript() {
         let fixes = SpellingFixes("Groq: grog")
         var session = RecordingSession()

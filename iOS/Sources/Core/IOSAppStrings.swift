@@ -1,5 +1,4 @@
 import Foundation
-import GroqDictateCore
 
 enum IOSAppStrings {
     enum Recording {
@@ -23,46 +22,9 @@ enum IOSAppStrings {
 
     enum Transcription {
         static let pendingKey = "Add a Groq API key to transcribe"
-        static let audioSafe = "Transcription stopped. Audio saved."
         static let retry = "Retry transcription"
         /// The short form beside a failure reason, in the dock and the keyboard.
         static let retryShort = "Retry"
         static let readyTapToCopy = "Tap to copy"
-    }
-
-    enum Errors {
-        static let micDenied = "Mic access denied"
-        static let invalidKey = "Invalid API key"
-        static let recordingTooLarge = "Recording too large"
-        static let requestRejected = "Request rejected"
-        static let couldntProcessAudio = "Couldn't process audio"
-        static let serviceAtCapacity = "Service at capacity"
-        static let networkUnavailable = "Check connection"
-        static let groqUnavailable = "Groq unavailable"
-        static let noSpeechDetected = "No speech detected"
-        static let unreadableAudio = "This part's audio can't be read"
-    }
-
-    static func message(for error: GroqError) -> String {
-        switch error {
-        case .invalidKey:
-            return Errors.invalidKey
-        case .fileTooLarge:
-            return Errors.recordingTooLarge
-        case .rateLimited, .capacityExceeded:
-            return Errors.serviceAtCapacity
-        case .serverUnavailable, .failedDependency:
-            return Errors.groqUnavailable
-        case .unreadableAudio:
-            return Errors.unreadableAudio
-        case .timedOut, .networkUnavailable:
-            return Errors.networkUnavailable
-        case .badRequest(let message), .forbidden(let message), .unprocessable(let message), .other(let message):
-            return message.isEmpty ? Errors.requestRejected : message
-        case .accountRestricted, .notFound, .decodingFailed:
-            return Errors.requestRejected
-        case .emptyTranscription:
-            return Errors.noSpeechDetected
-        }
     }
 }

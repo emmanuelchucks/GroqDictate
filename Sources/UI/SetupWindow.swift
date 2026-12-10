@@ -101,9 +101,7 @@ private final class SettingsMicPreview {
                 let scaled = max(-1, min(1, gain > 1.0 ? raw * gain : raw))
                 sumSq += scaled * scaled
             }
-            let rms = sqrt(sumSq / Float(sampleCount))
-            let db = rms > 1e-6 ? 20.0 * log10(Double(rms)) : -100.0
-            let level = CGFloat(max(0.0, min(1.0, (db + 52.0) / 46.0)))
+            let level = CGFloat(LoudnessScale.mic.level(rms: sqrt(sumSq / Float(sampleCount))))
             DispatchQueue.main.async { [weak self] in
                 self?.onLevel?(level)
             }
@@ -140,11 +138,9 @@ final class SetupFormModel: ObservableObject {
     static let systemDefaultMicrophone = ""
 
     let initial: SetupConfigurationState
-    let modelOptions: [Option]
     let microphoneOptions: [Option]
 
     @Published var apiKey: String
-    @Published var modelID: String
     @Published var microphoneID: String
     @Published var inputGain: Double
     @Published var retention: AudioRetentionPolicy
@@ -155,13 +151,11 @@ final class SetupFormModel: ObservableObject {
 
     init(initial: SetupConfigurationState) {
         self.initial = initial
-        modelOptions = initial.modelOptions.map { Option(id: $0.id, title: $0.title) }
         microphoneOptions = [Option(id: Self.systemDefaultMicrophone, title: AppStrings.Setup.systemDefaultMic)]
             + initial.microphoneOptions.compactMap { option in
                 option.id.map { Option(id: $0, title: option.title) }
             }
         apiKey = initial.existingAPIKey
-        modelID = initial.selectedModelID
         microphoneID = initial.selectedMicrophoneID ?? Self.systemDefaultMicrophone
         inputGain = Double(initial.inputGain)
         retention = initial.audioRetention
@@ -176,7 +170,6 @@ final class SetupFormModel: ObservableObject {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if initial.existingAPIKey.isEmpty { return !key.isEmpty }
         return key != initial.existingAPIKey
-            || modelID != initial.selectedModelID
             || selectedMicrophoneUID != initial.selectedMicrophoneID
             || abs(Float(inputGain) - initial.inputGain) >= 0.05
             || retention != initial.audioRetention
@@ -187,7 +180,6 @@ final class SetupFormModel: ObservableObject {
     var saveRequest: SetupSaveRequest {
         SetupSaveRequest(
             apiKey: apiKey,
-            selectedModelID: modelID,
             selectedMicrophoneID: selectedMicrophoneUID,
             inputGain: Float(inputGain),
             spellingFixes: spellingFixes,
@@ -224,9 +216,6 @@ private struct SetupForm: View {
                     SecureField(text: $model.apiKey, prompt: Text(AppStrings.Setup.keyPrompt)) {
                         Text(AppStrings.Setup.apiKeyLabel)
                         Text(AppStrings.Setup.keyHint)
-                    }
-                    Picker(AppStrings.Setup.modelLabel, selection: $model.modelID) {
-                        ForEach(model.modelOptions) { Text($0.title).tag($0.id) }
                     }
                 }
 

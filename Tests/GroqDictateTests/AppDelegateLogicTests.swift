@@ -12,28 +12,17 @@ final class AppDelegateLogicTests: XCTestCase {
         XCTAssertEqual(AppDelegate.toggleAction(for: .error(.retryable)), .handleError(.retryable))
     }
 
-    func testErrorPresentation_networkUnavailableIsRetryableWithCompactCopy() {
-        let presentation = DictationWorkflowCoordinator.errorPresentation(for: .networkUnavailable)
+    func testPanelError_takesTheSharedWordingAndOffersItsRemedy() {
+        let network = DictationWorkflowCoordinator.panelError(for: .networkUnavailable)
+        XCTAssertEqual(network, .init(kind: .retryable, message: "Check connection", action: .retry))
 
-        XCTAssertEqual(presentation.kind, .retryable)
-        XCTAssertEqual(presentation.message, AppStrings.Errors.networkUnavailable)
-        XCTAssertEqual(presentation.action, .retry)
-    }
+        let unexpected = DictationWorkflowCoordinator.panelError(for: .other("Network error"))
+        XCTAssertEqual(unexpected, .init(kind: .other, message: "Request rejected", action: .dismissOnly))
 
-    func testErrorPresentation_unexpectedErrorStaysDismissOnly() {
-        let presentation = DictationWorkflowCoordinator.errorPresentation(for: .other("Network error"))
-
-        XCTAssertEqual(presentation.kind, .other)
-        XCTAssertEqual(presentation.message, AppStrings.Errors.unexpectedTranscriptionError)
-        XCTAssertEqual(presentation.action, .dismissOnly)
-
-        let unreadable = DictationWorkflowCoordinator.errorPresentation(for: .unreadableAudio)
-        XCTAssertEqual(unreadable.kind, .other)
-        XCTAssertEqual(unreadable.message, AppStrings.Errors.couldntProcessAudio)
-
-        let decoding = DictationWorkflowCoordinator.errorPresentation(for: .decodingFailed)
-        XCTAssertEqual(decoding.kind, .other)
-        XCTAssertEqual(decoding.message, AppStrings.Errors.unexpectedTranscriptionError)
+        XCTAssertEqual(DictationWorkflowCoordinator.panelError(for: .unreadableAudio).action, .dismissOnly)
+        XCTAssertEqual(DictationWorkflowCoordinator.panelError(for: .invalidKey).kind, .invalidKey)
+        XCTAssertEqual(DictationWorkflowCoordinator.panelError(for: .accountRestricted).kind, .restrictedAccount)
+        XCTAssertEqual(DictationWorkflowCoordinator.panelError(for: .fileTooLarge), .init(kind: .tooLarge, message: "Recording too large", action: .newRecording))
     }
 
     func testEscapeAction_matchesDismissAndCancelStates() {

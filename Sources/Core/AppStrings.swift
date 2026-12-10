@@ -44,7 +44,6 @@ enum AppStrings {
     }
 
     enum Panel {
-        static let startingMic = "Starting…"
         static let recording = "Recording"
         static let transcribing = "Transcribing"
         static let copiedToClipboard = "Copied"
@@ -62,7 +61,6 @@ enum AppStrings {
     enum Setup {
         static let title = "GroqDictate Settings"
         static let apiKeyLabel = "Groq API key"
-        static let modelLabel = "Model"
         static let micLabel = "Microphone"
         static let levelLabel = "Level"
         static let inputGainLabel = "Input gain"
@@ -91,22 +89,6 @@ enum AppStrings {
     }
 
     enum Errors {
-        static let micDenied = "Mic access denied"
         static let micError = "Mic error"
-        static let invalidKey = "Invalid API key"
-        static let orgRestricted = "Organization restricted"
-        static let resourceNotFound = "Resource not found"
-        static let tryAgain = "Try again"
-        static let recordingTooLarge = "Recording too large"
-        static let requestRejected = "Request rejected"
-        static let accessDenied = "Access denied"
-        static let couldntProcessAudio = "Couldn't process audio"
-        static let temporaryServiceIssue = "Temporary service issue"
-        static let serviceAtCapacity = "Service at capacity"
-        static let networkUnavailable = "Check connection"
-        static let groqUnavailable = "Groq unavailable"
-        static let transcriptionTimedOut = "Timed out"
-        static let noSpeechDetected = "No speech detected"
-        static let unexpectedTranscriptionError = "Unexpected transcription error"
     }
 }

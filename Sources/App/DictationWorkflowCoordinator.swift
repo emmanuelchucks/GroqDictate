@@ -101,7 +101,7 @@ final class DictationWorkflowCoordinator {
         }
     }
 
-    struct ErrorPresentation: Equatable {
+    struct PanelError: Equatable {
         let kind: ErrorKind
         let message: String
         let action: WaveformView.ErrorAction
@@ -184,7 +184,6 @@ final class DictationWorkflowCoordinator {
             try await client.transcribe(
                 fileURL: fileURL,
                 apiKey: config.apiKey,
-                model: config.model,
                 prompt: prompt,
                 onEvent: { event in
                     switch event {
@@ -348,7 +347,7 @@ final class DictationWorkflowCoordinator {
         let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         if micStatus == .denied || micStatus == .restricted {
             AppLog.event("recording blocked: microphone permission denied", category: .audio)
-            showError(kind: .micDenied, message: AppStrings.Errors.micDenied, action: .settings)
+            showError(kind: .micDenied, message: SharedStrings.micDenied, action: .settings)
             return
         }
 
@@ -495,7 +494,7 @@ final class DictationWorkflowCoordinator {
         }
 
         guard loadConfig() != nil else {
-            showError(kind: .invalidKey, message: AppStrings.Errors.invalidKey, action: .settings)
+            showError(kind: .invalidKey, message: GroqError.invalidKey.presentation.message, action: .settings)
             return
         }
 
@@ -533,7 +532,7 @@ final class DictationWorkflowCoordinator {
             guard let config = loadConfig() else {
                 if recordingFinished {
                     currentTranscriptionTask = nil
-                    showError(kind: .invalidKey, message: AppStrings.Errors.invalidKey, action: .settings)
+                    showError(kind: .invalidKey, message: GroqError.invalidKey.presentation.message, action: .settings)
                     return
                 }
                 backgroundUploadsPausedForLiveRecording = true
@@ -548,13 +547,17 @@ final class DictationWorkflowCoordinator {
             let prompt = TranscriptionPrompt.make(previousText: previousText)
 
             AppLog.audit(
-                "transcription started model=\(config.model) part=\(part.index)",
+                "transcription started model=\(GroqClient.model) part=\(part.index)",
                 category: .network,
-                metadata: workflowMetadata(["model": config.model, "part_index": String(part.index)], includeTargetApp: true)
+                metadata: workflowMetadata(["model": GroqClient.model, "part_index": String(part.index)], includeTargetApp: true)
             )
 
             do {
-                let transcript = try await transcribeAudio(part.audioURL, config, prompt)
+                let (transcript, cleaned) = try await PartTranscription.run(
+                    part.audioURL,
+                    prompt: prompt,
+                    transcribe: { url, prompt in try await transcribeAudio(url, config, prompt) }
+                )
                 guard !Task.isCancelled,
                       currentWorkflowID == workflowID,
                       (state == .recording || state == .processing)
@@ -570,24 +573,6 @@ final class DictationWorkflowCoordinator {
                         includeTargetApp: true
                     )
                 )
-
-                let cleaned = await TranscriptCleanup.cleaned(
-                    transcript,
-                    prompt: prompt,
-                    voicedSeconds: { ranges in await SpeechCheck.voicedSeconds(in: ranges, fileURL: part.audioURL) },
-                    retranscribe: { range in
-                        guard let clip = await AudioClip.m4a(from: part.audioURL, range: range) else { return nil }
-                        defer { try? FileManager.default.removeItem(at: clip) }
-                        return try? await transcribeAudio(clip, config, "").text
-                    }
-                )
-                guard !Task.isCancelled,
-                      currentWorkflowID == workflowID,
-                      (state == .recording || state == .processing)
-                else {
-                    AppLog.debug("ignoring transcript cleanup after state reset", category: .network)
-                    return
-                }
 
                 AppLog.metric(
                     "transcript_cleanup",
@@ -682,12 +667,16 @@ final class DictationWorkflowCoordinator {
         }
 
         guard !assembled.isEmpty else {
-            // Keep audio on disk so Retry can resend it.
-            for index in sessionParts.indices {
-                sessionParts[index].cleanedText = nil
-                sessionParts[index].rawText = nil
-            }
-            showTranscriptionError(.emptyTranscription)
+            // Groq answers the same bytes the same way, so there is nothing to retry.
+            recorder.cleanup(audioResolved: true)
+            sessionParts = []
+            recordingFinished = false
+            showTransientPanelNotice(
+                SharedStrings.noSpeech,
+                tone: .quiet,
+                reactivateTargetOnDismiss: true,
+                workflowOutcome: "no_speech"
+            )
             return
         }
 
@@ -710,7 +699,7 @@ final class DictationWorkflowCoordinator {
         AppLog.audit("retrying transcription", category: .network, metadata: workflowMetadata(includeTargetApp: true))
 
         guard loadConfig() != nil else {
-            showError(kind: .invalidKey, message: AppStrings.Errors.invalidKey, action: .settings)
+            showError(kind: .invalidKey, message: GroqError.invalidKey.presentation.message, action: .settings)
             return
         }
 
@@ -737,7 +726,7 @@ final class DictationWorkflowCoordinator {
         )
         if case .recording = state {
             let elapsed = recordingStartedAt.map { max(0, now() - $0) } ?? 0
-            let canUndo = elapsed >= AppConstants.Timing.undoableDiscardMinSeconds || !sessionParts.isEmpty
+            let canUndo = elapsed >= TakeTiming.undoableAfter || !sessionParts.isEmpty
             if canUndo {
                 discardRecordingWithUndo(elapsed: elapsed)
                 return
@@ -788,7 +777,7 @@ final class DictationWorkflowCoordinator {
 
         invalidateDiscardUndo()
         let token = discardUndoToken
-        dispatchAfter(AppConstants.Timing.discardUndoDuration) { [weak self] in
+        dispatchAfter(TakeTiming.undoWindow) { [weak self] in
             guard let self, self.discardUndoToken == token else { return }
             guard case .discarded = self.state else { return }
             self.confirmDiscard(reason: "discard_expired")
@@ -837,8 +826,8 @@ final class DictationWorkflowCoordinator {
     }
 
     private func showTranscriptionError(_ error: GroqError) {
-        let presentation = Self.errorPresentation(for: error)
-        showError(kind: presentation.kind, message: presentation.message, action: presentation.action)
+        let shown = Self.panelError(for: error)
+        showError(kind: shown.kind, message: shown.message, action: shown.action)
     }
 
     private func showError(kind: ErrorKind, message: String, action: WaveformView.ErrorAction) {
@@ -972,7 +961,7 @@ final class DictationWorkflowCoordinator {
     private func showTransientPanelNotice(
         _ message: String,
         tone: WaveformView.NoticeTone = .success,
-        duration: TimeInterval = AppConstants.Timing.noticeDuration,
+        duration: TimeInterval = TakeTiming.resultShownOnMac,
         reactivateTargetOnDismiss: Bool = false,
         workflowOutcome: String? = nil
     ) {
@@ -1194,40 +1183,23 @@ final class DictationWorkflowCoordinator {
         !shownActions.contains(.postEventDenied)
     }
 
-    static func errorPresentation(for error: GroqError) -> ErrorPresentation {
+    static func panelError(for error: GroqError) -> PanelError {
+        let shown = error.presentation
+        let kind: ErrorKind
         switch error {
-        case .rateLimited(let retryAfter):
-            let message = retryAfter.map { "Rate limited (\(Int(ceil($0)))s)" } ?? AppStrings.Errors.tryAgain
-            return ErrorPresentation(kind: .retryable, message: message, action: .retry)
-        case .serverUnavailable:
-            return ErrorPresentation(kind: .retryable, message: AppStrings.Errors.groqUnavailable, action: .retry)
-        case .timedOut:
-            return ErrorPresentation(kind: .retryable, message: AppStrings.Errors.transcriptionTimedOut, action: .retry)
-        case .emptyTranscription:
-            return ErrorPresentation(kind: .retryable, message: AppStrings.Errors.noSpeechDetected, action: .retry)
-        case .failedDependency:
-            return ErrorPresentation(kind: .retryable, message: AppStrings.Errors.temporaryServiceIssue, action: .retry)
-        case .capacityExceeded:
-            return ErrorPresentation(kind: .retryable, message: AppStrings.Errors.serviceAtCapacity, action: .retry)
-        case .networkUnavailable:
-            return ErrorPresentation(kind: .retryable, message: AppStrings.Errors.networkUnavailable, action: .retry)
-        case .fileTooLarge:
-            return ErrorPresentation(kind: .tooLarge, message: AppStrings.Errors.recordingTooLarge, action: .newRecording)
-        case .invalidKey:
-            return ErrorPresentation(kind: .invalidKey, message: AppStrings.Errors.invalidKey, action: .settings)
-        case .accountRestricted:
-            return ErrorPresentation(kind: .restrictedAccount, message: AppStrings.Errors.orgRestricted, action: .settings)
-        case .forbidden:
-            return ErrorPresentation(kind: .other, message: AppStrings.Errors.accessDenied, action: .dismissOnly)
-        case .badRequest:
-            return ErrorPresentation(kind: .other, message: AppStrings.Errors.requestRejected, action: .dismissOnly)
-        case .unprocessable, .unreadableAudio:
-            return ErrorPresentation(kind: .other, message: AppStrings.Errors.couldntProcessAudio, action: .dismissOnly)
-        case .notFound:
-            return ErrorPresentation(kind: .other, message: AppStrings.Errors.resourceNotFound, action: .dismissOnly)
-        case .decodingFailed, .other:
-            return ErrorPresentation(kind: .other, message: AppStrings.Errors.unexpectedTranscriptionError, action: .dismissOnly)
+        case .invalidKey: kind = .invalidKey
+        case .accountRestricted: kind = .restrictedAccount
+        case .fileTooLarge: kind = .tooLarge
+        default: kind = shown.remedy == .retry ? .retryable : .other
         }
+        let action: WaveformView.ErrorAction
+        switch shown.remedy {
+        case .retry: action = .retry
+        case .settings: action = .settings
+        case .newRecording: action = .newRecording
+        case .nothing: action = .dismissOnly
+        }
+        return PanelError(kind: kind, message: shown.message, action: action)
     }
 
     static func toggleAction(for state: DictationState) -> ToggleAction {

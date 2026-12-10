@@ -3,12 +3,10 @@ import GroqDictateCore
 
 struct Config: Sendable {
     let apiKey: String
-    let model: String
     let inputGain: Float
     let micUID: String?
 
     enum DefaultsKey {
-        static let model = "groq-model"
         static let micUID = "mic-uid"
         static let inputGain = "input-gain"
         static let spellingFixes = "spelling-fixes"
@@ -19,13 +17,8 @@ struct Config: Sendable {
     }
 
     enum DefaultValue {
-        static let model = GroqModelOption.defaultModelID
         static let inputGain: Float = 1.0
     }
-
-    typealias ModelOption = GroqModelOption
-
-    static let modelOptions: [ModelOption] = GroqModelOption.all
 
     static let keychain = KeychainStore(service: "com.groqdictate", accessibility: .whenUnlocked)
 
@@ -40,23 +33,17 @@ struct Config: Sendable {
 
         return Config(
             apiKey: apiKey,
-            model: resolvedModelID(defaults.string(forKey: DefaultsKey.model)),
             inputGain: gain > 0 ? gain : DefaultValue.inputGain,
             micUID: (mic?.isEmpty ?? true) ? nil : mic
         )
-    }
-
-    static func resolvedModelID(_ storedValue: String?) -> String {
-        GroqModelOption.resolvedModelID(storedValue)
     }
 
     static func saveAPIKey(_ key: String) throws {
         try keychain.save(key, account: KeychainKey.apiKey)
     }
 
-    static func savePreferences(model: String, micUID: String?, inputGain: Float) {
+    static func savePreferences(micUID: String?, inputGain: Float) {
         let defaults = UserDefaults.standard
-        defaults.set(model, forKey: DefaultsKey.model)
         defaults.set(micUID ?? "", forKey: DefaultsKey.micUID)
         defaults.set(inputGain, forKey: DefaultsKey.inputGain)
     }

@@ -65,5 +65,88 @@ final class AudioClipTests: XCTestCase {
         let headRMS = sqrt(sumSquares / Float(max(1, headCount)))
         XCTAssertGreaterThan(headRMS, 0.25, "slice at 10.0s must start on the tone (RMS ~0.35), not the preceding silence")
     }
+
+    func testUploadAudioIsAACAtAQuarterOfLosslessAndKeepsTheSound() throws {
+        let sampleRate = 16_000.0
+        let frames = AVAudioFrameCount(sampleRate * 10)
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        let samples = try XCTUnwrap(buffer.floatChannelData?[0])
+        for index in 0..<Int(frames) {
+            samples[index] = Float(sin(2.0 * .pi * 300.0 * Double(index) / sampleRate)) * 0.5
+        }
+        let directory = FileManager.default.temporaryDirectory
+        let wavURL = directory.appendingPathComponent("upload-\(UUID().uuidString).wav")
+        let m4aURL = directory.appendingPathComponent("upload-\(UUID().uuidString).m4a")
+        defer {
+            try? FileManager.default.removeItem(at: wavURL)
+            try? FileManager.default.removeItem(at: m4aURL)
+        }
+        do {
+            let writer = try AVAudioFile(
+                forWriting: wavURL,
+                settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16],
+                commonFormat: .pcmFormatFloat32,
+                interleaved: false
+            )
+            try writer.write(from: buffer)
+        }
+
+        try UploadAudio.encode(wavURL, to: m4aURL)
+
+        let reader = try AVAudioFile(forReading: m4aURL)
+        XCTAssertEqual(reader.fileFormat.settings[AVFormatIDKey] as? UInt32, kAudioFormatMPEG4AAC)
+        XCTAssertEqual(Double(reader.length) / reader.processingFormat.sampleRate, 10, accuracy: 0.1)
+        let wavBytes = try XCTUnwrap(try wavURL.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        let m4aBytes = try XCTUnwrap(try m4aURL.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        XCTAssertLessThan(m4aBytes, wavBytes / 6, "32 kbps plus the container, against 256 kbps")
+        let decoded = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: reader.processingFormat, frameCapacity: AVAudioFrameCount(reader.length)))
+        try reader.read(into: decoded)
+        let channel = try XCTUnwrap(decoded.floatChannelData?[0])
+        let middle = Int(decoded.frameLength) / 2
+        let rms = sqrt((middle..<middle + 1600).reduce(Float(0)) { $0 + channel[$1] * channel[$1] } / 1600)
+        XCTAssertEqual(rms, 0.35, accuracy: 0.05, "the tone survives")
+    }
+
+    func testUploadAudioEncodesTheKeyboardsFLAC() throws {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 32_000))
+        buffer.frameLength = 32_000
+        let samples = try XCTUnwrap(buffer.floatChannelData?[0])
+        for index in 0..<32_000 { samples[index] = Float(sin(Double(index) * 0.1)) * 0.4 }
+        let flacURL = FileManager.default.temporaryDirectory.appendingPathComponent("take-\(UUID().uuidString).flac")
+        let m4aURL = flacURL.deletingPathExtension().appendingPathExtension("m4a")
+        defer {
+            try? FileManager.default.removeItem(at: flacURL)
+            try? FileManager.default.removeItem(at: m4aURL)
+        }
+        do {
+            let writer = try AVAudioFile(
+                forWriting: flacURL,
+                settings: [AVFormatIDKey: kAudioFormatFLAC, AVSampleRateKey: 16_000.0, AVNumberOfChannelsKey: 1],
+                commonFormat: .pcmFormatFloat32,
+                interleaved: false
+            )
+            try writer.write(from: buffer)
+        }
+
+        try UploadAudio.encode(flacURL, to: m4aURL)
+
+        let reader = try AVAudioFile(forReading: m4aURL)
+        XCTAssertEqual(Double(reader.length) / reader.processingFormat.sampleRate, 2, accuracy: 0.1)
+    }
+
+    func testUploadAudioRefusesAnEmptyRecording() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("empty-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            _ = try AVAudioFile(
+                forWriting: url,
+                settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16_000.0, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16]
+            )
+        }
+        XCTAssertThrowsError(try UploadAudio.encode(url, to: url.deletingPathExtension().appendingPathExtension("m4a")))
+    }
 }
 #endif

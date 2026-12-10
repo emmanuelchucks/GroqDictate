@@ -62,8 +62,8 @@ final class FloatingPanel: NSPanel {
     }
 }
 
-/// Hairline 60fps waveform canvas matching Ember's two-signal language:
-/// vermilion while live, ink sweep while transcribing, dimmed ink when settled.
+/// The hairline waveform (`WaveformShape`): vermilion while live, ink with a
+/// light passing over the held take while transcribing, dimmed ink when settled.
 final class WaveformBarsView: NSView {
     enum Mode {
         case idle
@@ -73,14 +73,11 @@ final class WaveformBarsView: NSView {
         case settled
     }
 
-    private let bufferCapacity = 72
-    private var barHeights: [CGFloat]
-    private var barWriteHead = 0
+    private var readings = WaveformReadings()
     private var mode: Mode = .idle
-    private var processingPhase: CGFloat = 0
+    private var sweepElapsed: TimeInterval = 0
 
     override init(frame frameRect: NSRect) {
-        self.barHeights = Array(repeating: 0, count: 72)
         super.init(frame: frameRect)
         wantsLayer = true
     }
@@ -89,44 +86,34 @@ final class WaveformBarsView: NSView {
 
     func reset(mode: Mode) {
         self.mode = mode
-        barHeights = Array(repeating: 0, count: bufferCapacity)
-        barWriteHead = 0
-        processingPhase = 0
+        readings = WaveformReadings()
+        sweepElapsed = 0
         needsDisplay = true
     }
 
     func setModePreservingBars(_ mode: Mode) {
+        if mode == .processing, self.mode != .processing { sweepElapsed = 0 }
         self.mode = mode
         needsDisplay = true
     }
 
     func pushLevel(_ level: CGFloat) {
-        barHeights[barWriteHead] = max(0, min(1, level))
-        barWriteHead = (barWriteHead + 1) % bufferCapacity
+        readings.append(Float(level))
         needsDisplay = true
     }
 
     func advanceProcessing(dt: CFTimeInterval) {
-        processingPhase += CGFloat(dt) * 0.55
-        if processingPhase > 100 {
-            processingPhase.formTruncatingRemainder(dividingBy: 1.3)
-        }
+        sweepElapsed += dt
         needsDisplay = true
     }
 
     #if DEBUG
-    func setSnapshotBars(_ levels: [CGFloat], mode: Mode, processingPhase: CGFloat = 0.55) {
+    func setSnapshotBars(_ levels: [CGFloat], mode: Mode, sweepElapsed: TimeInterval = 0.85) {
         self.mode = mode
-        self.processingPhase = processingPhase
-        self.barWriteHead = 0
-        for i in 0..<bufferCapacity {
-            if levels.isEmpty {
-                barHeights[i] = 0
-            } else {
-                let srcIndex = Int(CGFloat(i) / CGFloat(bufferCapacity) * CGFloat(levels.count))
-                let clamped = min(levels.count - 1, max(0, srcIndex))
-                barHeights[i] = max(0, min(1, levels[clamped]))
-            }
+        self.sweepElapsed = sweepElapsed
+        readings = WaveformReadings()
+        for index in 0..<WaveformReadings.count where !levels.isEmpty {
+            readings.append(Float(levels[index * levels.count / WaveformReadings.count]))
         }
         needsDisplay = true
     }
@@ -135,88 +122,40 @@ final class WaveformBarsView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let rect = bounds
-        guard rect.width > 4, rect.height > 4 else { return }
+        guard rect.width > 8, rect.height > 4 else { return }
 
-        let pitch: CGFloat = 3.0
-        let strokeWidth: CGFloat = 1.5
-        let count = max(12, Int(floor(rect.width / pitch)))
-        let totalSpan = CGFloat(count - 1) * pitch
-        let startX = rect.minX + (rect.width - totalSpan) / 2.0
+        let stroke = CGFloat(WaveformShape.strokeWidth)
+        let count = WaveformShape.barCount(width: rect.width)
+        let bars = WaveformShape.bars(shapeMode, readings: readings.values, count: count)
+        let pitch = count > 1 ? (rect.width - stroke) / CGFloat(count - 1) : 0
         let midY = rect.midY
-        let maxHalfH = max(strokeWidth / 2.0, rect.height / 2.0 - strokeWidth / 2.0)
+        let maxHalf = (rect.height - stroke) / 2
 
-        ctx.setLineWidth(strokeWidth)
+        ctx.setLineWidth(stroke)
         ctx.setLineCap(.round)
-
-        switch mode {
-        case .idle, .startingMic:
-            ctx.setFillColor(EmberHUDPalette.ink.withAlphaComponent(0.36).cgColor)
-            let radius = strokeWidth / 2.0
-            for i in 0..<count {
-                let x = startX + CGFloat(i) * pitch
-                ctx.fillEllipse(in: CGRect(x: x - radius, y: midY - radius, width: strokeWidth, height: strokeWidth))
-            }
-
-        case .recording:
-            for i in 0..<count {
-                let offsetFromEnd = count - 1 - i
-                let sampleIndex = (barWriteHead - 1 - offsetFromEnd % bufferCapacity + bufferCapacity * 2) % bufferCapacity
-                let level = barHeights[sampleIndex]
-                let edge = pow(sin(.pi * (CGFloat(i) + 0.5) / CGFloat(count)), 0.6)
-                let amplitude = max(strokeWidth / 2.0, (0.08 + 0.92 * level) * edge * maxHalfH)
-                let alpha: CGFloat = level > 0.02 ? (0.55 + 0.45 * level) : 0.42
-                ctx.setStrokeColor(EmberHUDPalette.live.withAlphaComponent(alpha).cgColor)
-
-                let x = startX + CGFloat(i) * pitch
-                ctx.move(to: CGPoint(x: x, y: midY - amplitude))
-                ctx.addLine(to: CGPoint(x: x, y: midY + amplitude))
-                ctx.strokePath()
-            }
-
-        case .processing:
-            let sweepCycle = processingPhase.truncatingRemainder(dividingBy: 1.3)
-            let sweepCenter = (sweepCycle - 0.15) * rect.width
-            let sweepSigma = max(16.0, rect.width * 0.16)
-            for i in 0..<count {
-                let x = startX + CGFloat(i) * pitch
-                let edge = pow(sin(.pi * (CGFloat(i) + 0.5) / CGFloat(count)), 0.6)
-                let baseShape = Self.calmEnvelope(index: i)
-                let amplitude = max(strokeWidth / 2.0, baseShape * edge * maxHalfH)
-                let dist = (x - sweepCenter) / sweepSigma
-                let glow = 0.28 + 0.72 * exp(-(dist * dist))
-                ctx.setStrokeColor(EmberHUDPalette.ink.withAlphaComponent(glow).cgColor)
-
-                ctx.move(to: CGPoint(x: x, y: midY - amplitude))
-                ctx.addLine(to: CGPoint(x: x, y: midY + amplitude))
-                ctx.strokePath()
-            }
-
-        case .settled:
-            let hasSignal = barHeights.contains { $0 > 0.03 }
-            ctx.setStrokeColor(EmberHUDPalette.ink.withAlphaComponent(0.42).cgColor)
-            for i in 0..<count {
-                let edge = pow(sin(.pi * (CGFloat(i) + 0.5) / CGFloat(count)), 0.6)
-                let level: CGFloat
-                if hasSignal {
-                    let offsetFromEnd = count - 1 - i
-                    let sampleIndex = (barWriteHead - 1 - offsetFromEnd % bufferCapacity + bufferCapacity * 2) % bufferCapacity
-                    level = 0.12 + 0.78 * barHeights[sampleIndex]
-                } else {
-                    level = Self.calmEnvelope(index: i) * 0.85
-                }
-                let amplitude = max(strokeWidth / 2.0, level * edge * maxHalfH)
-                let x = startX + CGFloat(i) * pitch
-                ctx.move(to: CGPoint(x: x, y: midY - amplitude))
-                ctx.addLine(to: CGPoint(x: x, y: midY + amplitude))
+        for (index, bar) in bars.enumerated() {
+            let x = rect.minX + stroke / 2 + CGFloat(index) * pitch
+            let color = (bar.isLive ? EmberHUDPalette.live : EmberHUDPalette.ink).withAlphaComponent(bar.opacity)
+            if bar.height == 0 {
+                ctx.setFillColor(color.cgColor)
+                ctx.fillEllipse(in: CGRect(x: x - stroke / 2, y: midY - stroke / 2, width: stroke, height: stroke))
+            } else {
+                let half = max(stroke / 2, CGFloat(bar.height) * maxHalf)
+                ctx.setStrokeColor(color.cgColor)
+                ctx.move(to: CGPoint(x: x, y: midY - half))
+                ctx.addLine(to: CGPoint(x: x, y: midY + half))
                 ctx.strokePath()
             }
         }
     }
 
-    private static func calmEnvelope(index i: Int) -> CGFloat {
-        let a = 0.5 + 0.5 * sin(Double(i) * 0.42 + 1.1)
-        let b = 0.5 + 0.5 * sin(Double(i) * 0.19 + 0.4)
-        return CGFloat(0.24 + 0.66 * (0.6 * a + 0.4 * b))
+    private var shapeMode: WaveformShape.Mode {
+        switch mode {
+        case .idle, .startingMic: return .rest
+        case .recording: return .live
+        case .processing: return .sweep(elapsed: sweepElapsed)
+        case .settled: return .held
+        }
     }
 }
 
@@ -285,6 +224,8 @@ final class WaveformView: NSView {
     enum NoticeTone: Equatable {
         case success
         case warning
+        /// An outcome with nothing to act on, such as no speech: no symbol.
+        case quiet
     }
 
     private enum DisplayState {
@@ -313,6 +254,12 @@ final class WaveformView: NSView {
     private var maxFrameGapMs: Double = 0
     private var activeAnimationState: DisplayState = .idle
     private weak var levelSource: AudioRecorder?
+    private var lastLevelReadAt: CFTimeInterval?
+    private var startingSince: CFTimeInterval?
+    /// When "Starting…" appeared; nil while it's held back (`StartingCue`).
+    private var startingLabelShownAt: CFTimeInterval?
+    /// The mic is live, but Starting stays until then so it doesn't flash.
+    private var recordingShowsAt: CFTimeInterval?
 
     private let timerLabel = NSTextField(labelWithString: "0:00")
     private let partTickIcon = NSImageView()
@@ -342,6 +289,10 @@ final class WaveformView: NSView {
     func setStartingMic(levelSource: AudioRecorder) {
         self.levelSource = levelSource
         displayState = .startingMic
+        startingSince = CACurrentMediaTime()
+        startingLabelShownAt = nil
+        recordingShowsAt = nil
+        lastLevelReadAt = nil
         recordingStartedAt = nil
         capturedDurationSeconds = 0
         completedPartCount = 0
@@ -353,6 +304,20 @@ final class WaveformView: NSView {
 
     func setRecording(levelSource: AudioRecorder) {
         self.levelSource = levelSource
+        if case .startingMic = displayState {
+            let now = CACurrentMediaTime()
+            recordingStartedAt = now
+            let hold = StartingCue.holdAfterLive(shownFor: startingLabelShownAt.map { now - $0 })
+            if hold > 0 {
+                recordingShowsAt = now + hold
+                return
+            }
+        }
+        showRecording()
+    }
+
+    private func showRecording() {
+        recordingShowsAt = nil
         let preserveBars: Bool
         if case .startingMic = displayState {
             preserveBars = true
@@ -432,7 +397,7 @@ final class WaveformView: NSView {
     func applyQASnapshot(
         startingMic: Bool = false,
         recordingLevels: [CGFloat]? = nil,
-        processingPhase: CGFloat? = nil,
+        processingLevels: [CGFloat]? = nil,
         settledLevels: [CGFloat]? = nil,
         durationSeconds: TimeInterval = 0,
         completedParts: Int = 0
@@ -443,13 +408,14 @@ final class WaveformView: NSView {
         recordingStartedAt = nil
         if startingMic {
             displayState = .startingMic
+            startingLabelShownAt = CACurrentMediaTime()
             barsView.reset(mode: .startingMic)
         } else if let levels = recordingLevels {
             displayState = .recording
             barsView.setSnapshotBars(levels, mode: .recording)
-        } else if let phase = processingPhase {
+        } else if let levels = processingLevels {
             displayState = .processing
-            barsView.setSnapshotBars([], mode: .processing, processingPhase: phase)
+            barsView.setSnapshotBars(levels, mode: .processing)
         } else if let levels = settledLevels {
             barsView.setSnapshotBars(levels, mode: .settled)
         }
@@ -524,12 +490,15 @@ final class WaveformView: NSView {
 
         switch displayState {
         case .startingMic:
-            let level = CGFloat(levelSource?.currentLevel ?? 0)
-            if level > 0 {
-                barsView.pushLevel(level)
+            readLevelIfDue(now: now)
+            if let recordingShowsAt {
+                if now >= recordingShowsAt { showRecording() }
+            } else if startingLabelShownAt == nil, let startingSince, now - startingSince >= StartingCue.grace {
+                startingLabelShownAt = now
+                applyDisplayState()
             }
         case .recording:
-            barsView.pushLevel(CGFloat(levelSource?.currentLevel ?? 0))
+            readLevelIfDue(now: now)
             if let started = recordingStartedAt {
                 let elapsed = max(0, now - started)
                 let wholeSec = Int(elapsed)
@@ -544,6 +513,17 @@ final class WaveformView: NSView {
         case .idle, .notice, .discarded, .error:
             break
         }
+    }
+
+    /// One reading every `WaveformReadings.interval`, as on the iPhone.
+    private func readLevelIfDue(now: CFTimeInterval) {
+        if let last = lastLevelReadAt, now - last < WaveformReadings.interval { return }
+        if let last = lastLevelReadAt, now - last < 2 * WaveformReadings.interval {
+            lastLevelReadAt = last + WaveformReadings.interval
+        } else {
+            lastLevelReadAt = now
+        }
+        barsView.pushLevel(CGFloat(levelSource?.currentLevel ?? 0))
     }
 
     private func setupSubviews() {
@@ -618,8 +598,9 @@ final class WaveformView: NSView {
             timerLabel.textColor = EmberHUDPalette.inkTertiary
             timerLabel.stringValue = Self.formatDuration(0)
             barsView.isHidden = false
-            statusLabel.isHidden = false
-            statusLabel.stringValue = AppStrings.Panel.startingMic
+            // Shown only if the mic is slow to open (`StartingCue`), so a quick start doesn't flicker.
+            statusLabel.isHidden = startingLabelShownAt == nil
+            statusLabel.stringValue = SharedStrings.starting
             hintLabel.isHidden = false
 
         case .recording:
@@ -651,11 +632,15 @@ final class WaveformView: NSView {
             timerLabel.isHidden = false
             timerLabel.stringValue = Self.formatDuration(capturedDurationSeconds)
             barsView.isHidden = false
-            statusIconView.isHidden = false
-            if tone == .success {
+            switch tone {
+            case .success:
+                statusIconView.isHidden = false
                 configureStatusIcon(symbolName: "checkmark", pointSize: 11.5, weight: .bold, tint: EmberHUDPalette.ink)
-            } else {
+            case .warning:
+                statusIconView.isHidden = false
                 configureStatusIcon(symbolName: "exclamationmark.triangle.fill", pointSize: 12, weight: .semibold, tint: EmberHUDPalette.need)
+            case .quiet:
+                break
             }
             statusLabel.isHidden = false
             statusLabel.textColor = EmberHUDPalette.ink
