@@ -112,7 +112,7 @@ final class KeyboardDictation: ObservableObject {
     /// finishes a take left on disk: one stopped by leaving the keyboard, or
     /// one whose upload failed in a way Retry can help.
     func appear() {
-        log.info("appear phase=\(self.phaseName, privacy: .public) take=\(FileManager.default.fileExists(atPath: self.take.path))")
+        log.notice("appear phase=\(self.phaseName, privacy: .public) take=\(FileManager.default.fileExists(atPath: self.take.path))")
         switch phase {
         case .starting, .recording, .transcribing, .discarded, .readyToInsert:
             return
@@ -136,7 +136,7 @@ final class KeyboardDictation: ObservableObject {
                     return
                 }
                 let message = dictation.restoreTakeInfo()
-                dictation.log.info("resume left=\(dictation.stoppedByLeaving) retry=\(dictation.failureOffersRetry)")
+                dictation.log.notice("resume left=\(dictation.stoppedByLeaving) retry=\(dictation.failureOffersRetry)")
                 guard dictation.failureOffersRetry else {
                     dictation.phase = .failed(message)
                     return
@@ -151,7 +151,7 @@ final class KeyboardDictation: ObservableObject {
     /// The keyboard going away ends the take; its audio waits for Retry. A
     /// discarded take, or one still starting, is gone with it.
     func disappear() {
-        log.info("disappear phase=\(self.phaseName, privacy: .public)")
+        log.notice("disappear phase=\(self.phaseName, privacy: .public)")
         switch phase {
         case .starting:
             takeNumber += 1
@@ -417,17 +417,17 @@ final class KeyboardDictation: ObservableObject {
             try Task.checkCancellation()
             deleteTake()
             guard !fixed.isEmpty else {
-                log.info("transcribed: no speech")
+                log.notice("transcribed: no speech")
                 settle(after: .noSpeech)
                 return
             }
             UIPasteboard.general.string = fixed
             if resumed, textBeforeCursor() != takeBeganAfter {
-                log.info("transcribed: waiting for Insert")
+                log.notice("transcribed: waiting for Insert")
                 phase = .readyToInsert(fixed)
                 return
             }
-            log.info("transcribed: inserted resumed=\(resumed)")
+            log.notice("transcribed: inserted resumed=\(resumed)")
             lastInserted = insert(fixed)
             resumeNote = nil
             settle(after: .inserted)
@@ -442,7 +442,7 @@ final class KeyboardDictation: ObservableObject {
     }
 
     private func fail(_ message: String, offersRetry: Bool) {
-        log.info("failed retry=\(offersRetry)")
+        log.notice("failed retry=\(offersRetry)")
         resumeNote = nil
         failureOffersRetry = offersRetry
         saveTakeInfo(failure: offersRetry ? nil : message)
