@@ -69,7 +69,7 @@ In scope:
 - Right Command start/stop.
 - Esc cancel/dismiss where macOS allows it.
 - Groq cloud speech-to-text.
-- A compact Settings window for API key, microphone, audio retention and spelling fixes. Input level belongs to macOS (Sound › Input), not the app.
+- A compact Settings window for API key, microphone, audio retention and spelling fixes. Opening it doesn't use the mic: its level bar moves only after Test, until Stop or the window closes or loses focus, so the mic-in-use light means a dictation or a test. Input volume belongs to macOS (Sound › Input), not the app.
 - Diagnostics that help explain real failures without exposing secrets or transcript text.
 
 Out of scope unless explicitly reprioritized:

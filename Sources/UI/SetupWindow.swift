@@ -4,7 +4,8 @@ import CoreAudio
 import GroqDictateCore
 import SwiftUI
 
-/// Lightweight AudioQueue input sampler used only while Settings is open.
+/// AudioQueue input sampler behind Settings' Test button. It opens the mic, so it
+/// runs only after a tap on Test, never just because the window is open.
 private final class SettingsMicPreview {
     var onLevel: ((CGFloat) -> Void)?
 
@@ -15,7 +16,8 @@ private final class SettingsMicPreview {
         stop()
     }
 
-    func start(deviceUID: String?) {
+    @discardableResult
+    func start(deviceUID: String?) -> Bool {
         stop()
 
         var format = AudioStreamBasicDescription(
@@ -43,7 +45,7 @@ private final class SettingsMicPreview {
         )
         guard status == noErr, let queue else {
             owner.release()
-            return
+            return false
         }
 
         audioQueue = queue
@@ -69,7 +71,9 @@ private final class SettingsMicPreview {
 
         if AudioQueueStart(queue, nil) != noErr {
             stop()
+            return false
         }
+        return true
     }
 
     func stop() {
@@ -135,6 +139,8 @@ final class SetupFormModel: ObservableObject {
     @Published var retention: AudioRetentionPolicy
     @Published var spellingFixes: String
     @Published var level: Double = 0
+    @Published var isTestingMic = false
+    @Published var canTestMic = false
     @Published var permissionNeeds: [PermissionNeed] = []
     @Published var saveError: String?
 
@@ -176,7 +182,7 @@ final class SetupFormModel: ObservableObject {
 
 /// The Settings form: the system's grouped form, so cards, rows, pop-ups and
 /// fields are macOS's own and match System Settings. The only drawn parts are
-/// the level bar and the amber dot. It draws in the current macOS style only
+/// the level bar and the amber dot. The bar moves only while Test is on. It draws in the current macOS style only
 /// when the binary is built with the current SDK (`docs/verification.md`).
 private struct SetupForm: View {
     @ObservedObject var model: SetupFormModel
@@ -184,10 +190,10 @@ private struct SetupForm: View {
     let save: () -> Void
     let openDiagnostics: () -> Void
     let resolve: (SetupFormModel.PermissionNeed.Kind) -> Void
+    let toggleMicTest: () -> Void
 
     private static let width: CGFloat = 440
     private static let trackWidth: CGFloat = 170
-    private static let valueWidth: CGFloat = 36
 
     private static let need = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -210,8 +216,13 @@ private struct SetupForm: View {
                         ForEach(model.microphoneOptions) { Text($0.title).tag($0.id) }
                     }
                     LabeledContent(AppStrings.Setup.levelLabel) {
-                        LevelBar(level: model.level)
-                            .frame(width: Self.trackWidth + 8 + Self.valueWidth, height: 4)
+                        HStack(spacing: 10) {
+                            LevelBar(level: model.level)
+                                .frame(width: Self.trackWidth, height: 4)
+                            Button(model.isTestingMic ? AppStrings.Setup.stopMicTest : AppStrings.Setup.testMic,
+                                   action: toggleMicTest)
+                                .disabled(!model.canTestMic)
+                        }
                     }
                     Picker(AppStrings.Setup.keepAudioLabel, selection: $model.retention) {
                         ForEach(AudioRetentionPolicy.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -350,7 +361,8 @@ final class SetupWindow: NSWindow, NSWindowDelegate {
             buildSummary: Self.buildSummary,
             save: { [weak self] in self?.save() },
             openDiagnostics: { [weak self] in self?.openDiagnostics() },
-            resolve: { [weak self] kind in self?.resolve(kind) }
+            resolve: { [weak self] kind in self?.resolve(kind) },
+            toggleMicTest: { [weak self] in self?.toggleMicTest() }
         ))
         // The window follows the form's height as permission rows come and go.
         host.sizingOptions = [.preferredContentSize]
@@ -381,7 +393,6 @@ final class SetupWindow: NSWindow, NSWindowDelegate {
         level = .floating
         super.makeKeyAndOrderFront(sender)
         refreshPermissions()
-        startLiveMicPreviewIfAllowed()
         clearInitialFocusIfKeySaved()
     }
 
@@ -399,6 +410,11 @@ final class SetupWindow: NSWindow, NSWindowDelegate {
     func windowDidBecomeKey(_ notification: Notification) {
         level = .floating
         refreshPermissions()
+    }
+
+    /// A test left running in a window he walked away from keeps the mic on.
+    func windowDidResignKey(_ notification: Notification) {
+        stopLiveMicPreview()
     }
 
     func refreshPermissions() {
@@ -439,16 +455,30 @@ final class SetupWindow: NSWindow, NSWindowDelegate {
         }
         if needs != form.permissionNeeds { form.permissionNeeds = needs }
 
+        let canTest = snapshot.microphone == .authorized && enableLiveMicPreview
         #if DEBUG
         if let qaMeterLevel {
             stopLiveMicPreview()
             form.level = Double(qaMeterLevel)
+            form.isTestingMic = true
+            form.canTestMic = true
+            return
         }
         #endif
+        if form.canTestMic != canTest { form.canTestMic = canTest }
+        if !canTest { stopLiveMicPreview() }
     }
 
     private func followAudioEdits() {
         if form.microphoneID != previewedMicrophone, micPreview != nil {
+            startLiveMicPreviewIfAllowed()
+        }
+    }
+
+    private func toggleMicTest() {
+        if micPreview != nil {
+            stopLiveMicPreview()
+        } else {
             startLiveMicPreviewIfAllowed()
         }
     }
@@ -465,18 +495,29 @@ final class SetupWindow: NSWindow, NSWindowDelegate {
 
         let preview = micPreview ?? SettingsMicPreview()
         preview.onLevel = { [weak self] level in
-            guard let form = self?.form, abs(Double(level) - form.level) > 0.015 else { return }
+            guard let form = self?.form, form.isTestingMic, abs(Double(level) - form.level) > 0.015 else { return }
             form.level = Double(level)
         }
         previewedMicrophone = form.microphoneID
-        preview.start(deviceUID: form.selectedMicrophoneUID)
+        guard preview.start(deviceUID: form.selectedMicrophoneUID) else {
+            AppLog.error("settings mic test failed to start", category: .audio)
+            stopLiveMicPreview()
+            return
+        }
         micPreview = preview
+        if !form.isTestingMic { form.isTestingMic = true }
+        AppLog.metric("settings_mic_test", category: .audio, level: .event, values: ["action": "start"])
     }
 
     private func stopLiveMicPreview() {
+        let wasRunning = micPreview != nil
         micPreview?.stop()
         micPreview = nil
+        if form.isTestingMic { form.isTestingMic = false }
         if form.level != 0 { form.level = 0 }
+        if wasRunning {
+            AppLog.metric("settings_mic_test", category: .audio, level: .event, values: ["action": "stop"])
+        }
     }
 
     private func resolve(_ kind: SetupFormModel.PermissionNeed.Kind) {
@@ -486,7 +527,6 @@ final class SetupWindow: NSWindow, NSWindowDelegate {
                 permissionService.requestMicrophoneAccess { [weak self] _ in
                     DispatchQueue.main.async {
                         self?.refreshPermissions()
-                        self?.startLiveMicPreviewIfAllowed()
                     }
                 }
             } else {

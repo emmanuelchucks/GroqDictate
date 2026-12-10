@@ -100,6 +100,7 @@ Judge Mac UI on the pixels the Mac it lives on really draws: a 1920×1080 monito
 1. Open Settings from the menu bar.
 2. Confirm the API key field is focused immediately when no key is saved (and unfocused when a key is already configured).
 3. Change the microphone; save; reopen Settings; confirm it persists.
+3a. Opening Settings leaves the menu bar's mic-in-use light off; Test turns it on and moves the level bar, Stop or closing the window turns it off. On the Mac, after installing: `bash scripts/verify/settings-mic.sh` checks this through CoreAudio's per-process input state (what the light follows), from a Ghostty window for about 10 seconds, with the same refusals as the Right ⌘ check below.
 4. Close Settings with the window close button after unsaved edits; confirm previous values remain unchanged.
 5. Verify local key validation on Save (no network round trip):
    - empty key is blocked;
