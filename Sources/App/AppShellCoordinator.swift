@@ -184,7 +184,7 @@ final class AppShellCoordinator: NSObject, NSMenuDelegate, NSMenuItemValidation 
             return .init(title: AppStrings.Menu.undoDiscard, isEnabled: true)
         case .handleError(.retryable):
             return .init(title: AppStrings.Menu.retryTranscription, isEnabled: true)
-        case .handleError(.tooLarge):
+        case .handleError(.tooLarge), .handleError(.noSound):
             return .init(title: AppStrings.Menu.newDictation, isEnabled: true)
         case .handleError(.invalidKey), .handleError(.restrictedAccount):
             return .init(title: AppStrings.Menu.openSettingsAction, isEnabled: true)

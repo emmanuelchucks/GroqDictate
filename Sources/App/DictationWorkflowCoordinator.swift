@@ -32,6 +32,8 @@ final class DictationWorkflowCoordinator {
         case invalidKey
         case micDenied
         case restrictedAccount
+        /// The take's mic sent only silence; Right ⌘ starts a new take.
+        case noSound
         case other
     }
 
@@ -74,7 +76,6 @@ final class DictationWorkflowCoordinator {
         let showNotice: (String, WaveformView.NoticeTone) -> Void
         let showDiscarded: (TimeInterval) -> Void
         let showProcessing: () -> Void
-        let showStartingMic: (AudioRecorder) -> Void
         let showRecording: (AudioRecorder) -> Void
         let updateCompletedParts: (Int) -> Void
 
@@ -85,7 +86,6 @@ final class DictationWorkflowCoordinator {
             showNotice: @escaping (String, WaveformView.NoticeTone) -> Void,
             showDiscarded: @escaping (TimeInterval) -> Void = { _ in },
             showProcessing: @escaping () -> Void,
-            showStartingMic: @escaping (AudioRecorder) -> Void,
             showRecording: @escaping (AudioRecorder) -> Void,
             updateCompletedParts: @escaping (Int) -> Void = { _ in }
         ) {
@@ -95,7 +95,6 @@ final class DictationWorkflowCoordinator {
             self.showNotice = showNotice
             self.showDiscarded = showDiscarded
             self.showProcessing = showProcessing
-            self.showStartingMic = showStartingMic
             self.showRecording = showRecording
             self.updateCompletedParts = updateCompletedParts
         }
@@ -129,8 +128,9 @@ final class DictationWorkflowCoordinator {
     private var shownPermissionGuidanceActions = Set<PermissionService.GuidanceAction>()
     private(set) var sessionParts: [SessionPart] = []
     private var recordingFinished = false
-    private var recordingStartedAt: TimeInterval?
     private var isSimulatedRecording = false
+    /// A simulated take's first sound, standing in for the recorder's in tests.
+    private var simulatedFirstSoundAt: TimeInterval?
     private var pendingFinalPartForDiscard = false
     private var pendingUndoAfterStop = false
     private var backgroundUploadsPausedForLiveRecording = false
@@ -156,7 +156,7 @@ final class DictationWorkflowCoordinator {
         openMicrophoneSettings: @escaping () -> Void,
         showSettings: @escaping () -> Void,
         ui: UI,
-        now: @escaping () -> TimeInterval = { CACurrentMediaTime() },
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         dispatchAfter: @escaping (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         }
@@ -344,8 +344,8 @@ final class DictationWorkflowCoordinator {
         beginWorkflow(triggerSource: triggerSource)
         sessionParts = []
         recordingFinished = false
-        recordingStartedAt = now()
         isSimulatedRecording = false
+        simulatedFirstSoundAt = nil
         pendingFinalPartForDiscard = false
         pendingUndoAfterStop = false
         backgroundUploadsPausedForLiveRecording = false
@@ -363,14 +363,6 @@ final class DictationWorkflowCoordinator {
         ui.updateCompletedParts(0)
 
         let workflowID = currentWorkflowID
-        recorder.setRecordingReadyHandler { [weak self] in
-            DispatchQueue.main.async {
-                guard let self, self.state == .recording, self.currentWorkflowID == workflowID else { return }
-                AppLog.metric("recording_input_ready", category: .audio, level: .debug, values: [:])
-                self.recordingStartedAt = self.now()
-                self.ui.showRecording(self.recorder)
-            }
-        }
         recorder.setPartReadyHandler { [weak self] part in
             self?.handleRolledPartReady(part, workflowID: workflowID)
         }
@@ -378,12 +370,10 @@ final class DictationWorkflowCoordinator {
         do {
             try recorder.start()
             transition(to: .recording, reason: "recording started")
-            ui.showStartingMic(recorder)
+            ui.showRecording(recorder)
         } catch {
-            recorder.setRecordingReadyHandler(nil)
             recorder.setPartReadyHandler(nil)
             recorder.cleanup()
-            recordingStartedAt = nil
             completeWorkflowIfNeeded(outcome: "recording_start_failed", reason: "recorder start failed")
             AppLog.error("failed to start recording (\(error.localizedDescription))", category: .audio)
             showError(kind: .other, message: AppStrings.Errors.micError, action: .dismissOnly)
@@ -392,9 +382,12 @@ final class DictationWorkflowCoordinator {
 
     private func stopAndTranscribe() {
         guard case .recording = state else { return }
+        guard firstSoundAt != nil else {
+            stopTakeWithoutSound()
+            return
+        }
 
         let workflowID = currentWorkflowID
-        recorder.setRecordingReadyHandler(nil)
         transition(to: .processing, reason: "recording stopped, preparing transcription")
         ui.showProcessing()
 
@@ -410,14 +403,57 @@ final class DictationWorkflowCoordinator {
         }
     }
 
+    /// When the take's first sound arrived; nil while its mic has sent only silence.
+    private var firstSoundAt: TimeInterval? {
+        isSimulatedRecording ? simulatedFirstSoundAt : recorder.micInput.firstSoundAt
+    }
+
+    /// A take whose mic sent nothing but silence has nothing to transcribe, keep
+    /// or undo: it stops at once and says which mic was silent, until Esc or a new take.
+    private func stopTakeWithoutSound() {
+        AppLog.audit("recording stop issued process_recording=false reason=no_sound", category: .audio, metadata: workflowMetadata())
+        recorder.setPartReadyHandler(nil)
+        recorder.stop(processRecording: false) { _ in }
+        showTakeWithoutSound()
+    }
+
+    private func showTakeWithoutSound() {
+        currentTranscriptionTask?.cancel()
+        currentTranscriptionTask = nil
+        sessionParts = []
+        recordingFinished = false
+        showError(kind: .noSound, message: SharedStrings.noSound(from: recorder.inputName()), action: .dismissOnly)
+        completeWorkflowIfNeeded(outcome: "no_sound", reason: "the mic sent only silence")
+    }
+
+    /// Logs what the panel's mic cue shows, with the take's workflow id.
+    func micCueChanged(_ change: MicCue.Change) {
+        guard case .recording = state else { return }
+        func ms(_ seconds: TimeInterval) -> String { String(Int((seconds * 1000).rounded())) }
+        let (name, values): (String, [String: String]) = switch change {
+        case .live(let after):
+            ("mic_live", ["elapsed_ms": ms(after)])
+        case .noSoundShown(let phase):
+            ("no_sound_shown", ["phase": phase == .start ? "start" : "mid", "device": recorder.inputName() ?? "unknown"])
+        case .soundReturned(let gap):
+            ("sound_returned", ["gap_ms": ms(gap)])
+        }
+        AppLog.metric(
+            name,
+            category: .audio,
+            level: .audit,
+            values: values.merging(workflowMetadata() ?? [:], uniquingKeysWith: { current, _ in current })
+        )
+    }
+
     /// Testable entry point: begins a synthetic recording workflow without
     /// touching audio hardware so multi-part orchestration can be unit tested.
-    func beginSimulatedRecordingForTesting(startedAgo: TimeInterval = 0) {
+    func beginSimulatedRecordingForTesting(startedAgo: TimeInterval = 0, hadSound: Bool = true) {
         pendingRetryAfterSettingsSave = false
         beginWorkflow(triggerSource: "test")
         sessionParts = []
         recordingFinished = false
-        recordingStartedAt = now() - startedAgo
+        simulatedFirstSoundAt = hadSound ? now() - startedAgo : nil
         isSimulatedRecording = true
         pendingFinalPartForDiscard = false
         pendingUndoAfterStop = false
@@ -476,6 +512,11 @@ final class DictationWorkflowCoordinator {
         }
         recordingFinished = true
         backgroundUploadsPausedForLiveRecording = false
+
+        if sessionParts.isEmpty, firstSoundAt == nil {
+            showTakeWithoutSound()
+            return
+        }
 
         // Any part that failed transiently while recording gets a fresh try at Stop.
         for index in sessionParts.indices where sessionParts[index].failedError != nil {
@@ -714,14 +755,14 @@ final class DictationWorkflowCoordinator {
             metadata: workflowMetadata(includeTargetApp: true)
         )
         if case .recording = state {
-            let elapsed = recordingStartedAt.map { max(0, now() - $0) } ?? 0
-            let canUndo = elapsed >= TakeTiming.undoableAfter || !sessionParts.isEmpty
+            // Undo is offered from the first sound: a take with none has nothing to keep.
+            let elapsed = firstSoundAt.map { max(0, now() - $0) } ?? 0
+            let canUndo = firstSoundAt != nil && (elapsed >= TakeTiming.undoableAfter || !sessionParts.isEmpty)
             if canUndo {
                 discardRecordingWithUndo(elapsed: elapsed)
                 return
             }
             AppLog.audit("recording stop issued process_recording=false", category: .audio, metadata: workflowMetadata())
-            recorder.setRecordingReadyHandler(nil)
             recorder.setPartReadyHandler(nil)
             recorder.stop(processRecording: false) { _ in }
         }
@@ -739,7 +780,6 @@ final class DictationWorkflowCoordinator {
         let workflowID = currentWorkflowID
         currentTranscriptionTask?.cancel()
         currentTranscriptionTask = nil
-        recorder.setRecordingReadyHandler(nil)
         recorder.setPartReadyHandler(nil)
         pendingUndoAfterStop = false
 
@@ -839,8 +879,8 @@ final class DictationWorkflowCoordinator {
         switch kind {
         case .retryable:
             retryTranscription()
-        case .tooLarge:
-            resetToIdle(reason: "too-large error action", reactivateTarget: false)
+        case .tooLarge, .noSound:
+            resetToIdle(reason: "\(describe(kind)) error action", reactivateTarget: false)
             startRecording()
         case .invalidKey, .restrictedAccount:
             pendingRetryAfterSettingsSave = hasRetainedRetryableAudio
@@ -864,7 +904,6 @@ final class DictationWorkflowCoordinator {
             category: .app,
             metadata: workflowMetadata(includeTargetApp: true)
         )
-        recorder.setRecordingReadyHandler(nil)
         recorder.setPartReadyHandler(nil)
         // Dismissing an error leaves the take untranscribed, so its saved audio stays.
         var leavesFailedTake = false
@@ -872,8 +911,8 @@ final class DictationWorkflowCoordinator {
         recorder.cleanup(audioResolved: !leavesFailedTake)
         sessionParts = []
         recordingFinished = false
-        recordingStartedAt = nil
         isSimulatedRecording = false
+        simulatedFirstSoundAt = nil
         pendingFinalPartForDiscard = false
         pendingUndoAfterStop = false
         backgroundUploadsPausedForLiveRecording = false
@@ -1016,6 +1055,7 @@ final class DictationWorkflowCoordinator {
         case .invalidKey: return "invalidKey"
         case .micDenied: return "micDenied"
         case .restrictedAccount: return "restrictedAccount"
+        case .noSound: return "noSound"
         case .other: return "other"
         }
     }

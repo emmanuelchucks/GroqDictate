@@ -100,6 +100,30 @@ final class SharedPresentationTests: XCTestCase {
         }
     }
 
+    /// A mic whose buffers stop arriving: the line flattens, it doesn't empty.
+    func testLiveBarsKeepABaselineWhenAudioStopsArriving() {
+        var readings = WaveformReadings(endingAt: 0)
+        for k in 1...WaveformReadings.count { readings.append(0.6, at: Double(k) * WaveformReadings.interval) }
+        for stalled in [1.0, 5.0, 60.0] {
+            let bars = WaveformShape.bars(.live, readings: readings, at: readings.newestAt + stalled, width: 190, pitch: 3)
+            XCTAssertLessThanOrEqual(bars.first!.x, WaveformShape.strokeWidth / 2 + 3, "\(stalled) s")
+            XCTAssertEqual(bars.last!.x, 190 - WaveformShape.strokeWidth / 2, accuracy: 1e-6, "\(stalled) s")
+            XCTAssertEqual(bars.count, 63, accuracy: 1, "one bar per pitch, no gaps, \(stalled) s")
+            XCTAssertTrue(bars.suffix(10).allSatisfy { $0.height <= 0.08 }, "the newest are baseline, \(stalled) s")
+        }
+        let afterAnHour = WaveformShape.bars(.live, readings: WaveformReadings(endingAt: 0), at: 3600, width: 190, pitch: 3)
+        XCTAssertEqual(afterAnHour.count, 63, accuracy: 1, "only what fits is drawn")
+    }
+
+    func testATakeThatHeardNothingIsDottedEvenWhenItsReadingsAreOld() {
+        let silent = WaveformReadings(endingAt: 0)
+        for mode in [WaveformShape.Mode.held, .sweep(elapsed: 0.4)] {
+            let bars = WaveformShape.bars(mode, readings: silent, at: 30, width: 120, pitch: 3)
+            XCTAssertEqual(bars.count, 40, accuracy: 1, "\(mode)")
+            XCTAssertTrue(bars.allSatisfy { $0.height == 0 }, "\(mode)")
+        }
+    }
+
     func testStartingShowsOnlyForASlowMicAndNeverFlashes() {
         XCTAssertEqual(StartingCue.holdAfterLive(shownFor: nil), 0, "never shown: straight to Recording")
         XCTAssertEqual(StartingCue.holdAfterLive(shownFor: 0.02), 0.48, accuracy: 0.0001, "just shown, so it stays half a second")

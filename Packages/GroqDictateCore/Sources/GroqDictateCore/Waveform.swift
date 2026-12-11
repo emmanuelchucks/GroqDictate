@@ -153,14 +153,25 @@ public enum WaveformShape {
             return 0.22 + 0.74 * exp(-distance * distance)
         }
 
-        if case .rest = mode {
-            return stride(from: right, through: left, by: -pitch).reversed().map {
-                Bar(x: $0, height: 0, opacity: 0.28, isLive: false)
+        func dots(_ opacity: (Double) -> Double) -> [Bar] {
+            stride(from: right, through: left, by: -pitch).reversed().map {
+                Bar(x: $0, height: 0, opacity: opacity($0), isLive: false)
             }
         }
 
         let values = readings.values
         let heard = values.contains { $0 > heardThreshold }
+        switch mode {
+        case .rest:
+            return dots { _ in 0.28 }
+        case .held where !heard:
+            return dots { _ in 0.28 }
+        case .sweep(let elapsed) where !heard:
+            return dots { glow($0, elapsed) }
+        case .live, .held, .sweep:
+            break
+        }
+
         var bars: [Bar] = []
         for (index, value) in values.enumerated() {
             let readingAt = readings.newestAt - Double(values.count - 1 - index) * WaveformReadings.interval
@@ -173,11 +184,22 @@ public enum WaveformShape {
             case .live:
                 bars.append(Bar(x: x, height: (0.08 + 0.92 * level) * taper(x), opacity: level > 0.02 ? 0.55 + 0.45 * level : 0.38, isLive: true))
             case .held:
-                bars.append(heard
-                    ? Bar(x: x, height: (0.12 + 0.78 * level) * taper(x), opacity: 0.40, isLive: false)
-                    : Bar(x: x, height: 0, opacity: 0.28, isLive: false))
+                bars.append(Bar(x: x, height: (0.12 + 0.78 * level) * taper(x), opacity: 0.40, isLive: false))
             case .sweep(let elapsed):
-                bars.append(Bar(x: x, height: heard ? (0.12 + 0.78 * level) * taper(x) : 0, opacity: glow(x, elapsed), isLive: false))
+                bars.append(Bar(x: x, height: (0.12 + 0.78 * level) * taper(x), opacity: glow(x, elapsed), isLive: false))
+            }
+        }
+        if case .live = mode {
+            // Audio that stopped arriving glides by as baseline, rather than leaving the line empty.
+            let stepsBehind = (time - readings.newestAt) / WaveformReadings.interval
+            let first = max(1, Int((stepsBehind - span / pitch).rounded(.up)))
+            let last = Int((stepsBehind + 1e-9).rounded(.down))
+            if first <= last {
+                for step in first...last {
+                    let x = right - (stepsBehind - Double(step)) * pitch
+                    guard x >= left else { continue }
+                    bars.append(Bar(x: x, height: 0.08 * taper(x), opacity: 0.38, isLive: true))
+                }
             }
         }
         return bars

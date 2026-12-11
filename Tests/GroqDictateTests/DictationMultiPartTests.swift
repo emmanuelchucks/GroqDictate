@@ -380,6 +380,135 @@ final class DictationMultiPartTests: XCTestCase {
         return url
     }
 
+    // MARK: A mic that sends only silence (docs/no-sound.md)
+
+    @MainActor
+    func testStopOnATakeWithoutSoundUploadsNothingAndNamesTheMicEvenWithoutAKey() async {
+        let calls = RecordedCalls()
+        var shownErrors: [(String, WaveformView.ErrorAction)] = []
+        let coordinator = makeCoordinator(
+            transcribeAudio: { url, _, prompt in
+                await calls.record(file: url.lastPathComponent, prompt: prompt)
+                return GroqTranscript(text: "Thank you.", segments: [], duration: 37)
+            },
+            loadConfig: { nil },
+            writeClipboard: { _ in true },
+            onError: { shownErrors.append(($0, $1)) }
+        )
+
+        coordinator.beginSimulatedRecordingForTesting(startedAgo: 37, hadSound: false)
+        coordinator.toggle(source: "right_command")
+
+        XCTAssertEqual(coordinator.state, .error(.noSound))
+        let uploads = await calls.count()
+        XCTAssertEqual(uploads, 0)
+        XCTAssertEqual(shownErrors.count, 1)
+        XCTAssertTrue(shownErrors[0].0.hasPrefix("No sound from "), shownErrors[0].0)
+        XCTAssertEqual(shownErrors[0].1, .dismissOnly, "nothing to retry")
+        XCTAssertEqual(DictationWorkflowCoordinator.toggleAction(for: coordinator.state), .handleError(.noSound), "Right ⌘ starts a new take")
+
+        coordinator.handleEscape(source: "global_escape")
+        XCTAssertEqual(coordinator.state, .idle)
+    }
+
+    @MainActor
+    func testEscapeOnALongTakeWithoutSoundDropsItWithoutUndo() {
+        var shownDiscarded: [TimeInterval] = []
+        let coordinator = makeCoordinator(
+            transcribeAudio: { _, _, _ in GroqTranscript(text: "", segments: [], duration: 0) },
+            writeClipboard: { _ in true },
+            onDiscarded: { shownDiscarded.append($0) }
+        )
+
+        coordinator.beginSimulatedRecordingForTesting(startedAgo: 19, hadSound: false)
+        coordinator.handleEscape(source: "global_escape")
+
+        XCTAssertEqual(coordinator.state, .idle)
+        XCTAssertTrue(shownDiscarded.isEmpty, "nothing was heard, so there is nothing to undo")
+    }
+
+    @MainActor
+    func testATakeWhoseOnlyPartHadNoSoundEndsAsNoSoundNotNoSpeech() async {
+        let calls = RecordedCalls()
+        var shownErrors: [String] = []
+        var notices: [String] = []
+        let coordinator = makeCoordinator(
+            transcribeAudio: { url, _, prompt in
+                await calls.record(file: url.lastPathComponent, prompt: prompt)
+                return GroqTranscript(text: "", segments: [], duration: 0)
+            },
+            writeClipboard: { _ in true },
+            onError: { message, _ in shownErrors.append(message) },
+            onNotice: { message, _ in notices.append(message) }
+        )
+
+        // The recorder hands over no part when the final one had no sound.
+        coordinator.beginSimulatedRecordingForTesting(hadSound: false)
+        coordinator.finishSimulatedRecordingForTesting(finalPart: nil)
+
+        XCTAssertEqual(coordinator.state, .error(.noSound))
+        let uploads = await calls.count()
+        XCTAssertEqual(uploads, 0)
+        XCTAssertEqual(shownErrors.count, 1)
+        XCTAssertTrue(notices.isEmpty)
+    }
+
+    @MainActor
+    func testASilentFinalPartAfterSpeechStillPastesTheSpeech() async throws {
+        let part0URL = try makeDummyFile("part-00.wav")
+        var pastedText: String?
+        let pastedExp = expectation(description: "first part pasted")
+        let calls = RecordedCalls()
+        let coordinator = makeCoordinator(
+            transcribeAudio: { url, _, prompt in
+                await calls.record(file: url.lastPathComponent, prompt: prompt)
+                return GroqTranscript(text: "Five minutes of speech.", segments: [], duration: 300)
+            },
+            writeClipboard: { text in
+                pastedText = text
+                pastedExp.fulfill()
+                return true
+            }
+        )
+
+        coordinator.beginSimulatedRecordingForTesting(startedAgo: 302)
+        coordinator.receiveRolledPartForTesting(.init(index: 0, fileURL: part0URL))
+        coordinator.finishSimulatedRecordingForTesting(finalPart: nil)
+        await fulfillment(of: [pastedExp], timeout: 3.0)
+
+        XCTAssertEqual(pastedText, "Five minutes of speech.")
+        let recorded = await calls.snapshot()
+        XCTAssertEqual(recorded.map(\.file), ["part-00.wav"], "the silent final part is never uploaded")
+    }
+
+    func testTheRecorderFindsSoundAndTheLongestGapAcrossBuffers() {
+        func buffer(_ samples: [Int16]) -> AudioRecorder.BufferDiagnostics {
+            var diagnostics = AudioRecorder.BufferDiagnostics()
+            samples.forEach { diagnostics.observe($0) }
+            return diagnostics
+        }
+        let zeros = [Int16](repeating: 0, count: 2048)
+        var take = AudioRecorder.RecordingDiagnostics()
+
+        take.merge(buffer(zeros))
+        XCTAssertNil(take.firstNonzeroSample)
+        XCTAssertFalse(take.partHadSound)
+        XCTAssertEqual(take.zerosSinceSound, 0, "zeros before the first sound are a waking mic, not a gap")
+
+        take.merge(buffer([Int16](repeating: 0, count: 100) + [5, 0, 0, 0, 7] + [Int16](repeating: 0, count: 1943)))
+        XCTAssertEqual(take.firstNonzeroSample, 2148)
+        XCTAssertTrue(take.partHadSound)
+        XCTAssertEqual(take.longestZeroGap, 3)
+        XCTAssertEqual(take.zerosSinceSound, 1943)
+
+        take.merge(buffer(zeros))
+        take.merge(buffer(zeros))
+        take.merge(buffer([Int16](repeating: 0, count: 10) + [1] + [Int16](repeating: 0, count: 2037)))
+        XCTAssertEqual(take.longestZeroGap, 1943 + 2048 * 2 + 10, "a gap spanning buffers is one gap")
+        XCTAssertEqual(take.zerosSinceSound, 2037)
+        XCTAssertEqual(take.samples, 2048 * 5)
+    }
+
     private func makeCoordinator(
         transcribeAudio: @escaping DictationWorkflowCoordinator.TranscribeAudio,
         loadConfig: @escaping () -> Config? = {
@@ -411,7 +540,6 @@ final class DictationMultiPartTests: XCTestCase {
                 showNotice: onNotice,
                 showDiscarded: onDiscarded,
                 showProcessing: {},
-                showStartingMic: { _ in },
                 showRecording: { _ in },
                 updateCompletedParts: onCompletedParts
             ),

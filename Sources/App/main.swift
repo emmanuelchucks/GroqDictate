@@ -259,10 +259,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showProcessing: { [weak self] in
                     self?.panel.waveformView.setProcessing()
                 },
-                showStartingMic: { [weak self] recorder in
-                    self?.panel.waveformView.setStartingMic(levelSource: recorder)
-                    self?.panel.show()
-                },
                 showRecording: { [weak self] recorder in
                     self?.panel.waveformView.setRecording(levelSource: recorder)
                     self?.panel.show()
@@ -274,6 +270,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         coordinator.onStateChanged = { [weak self] state in
             self?.shellCoordinator.updateMenuBarIcon(for: state)
+        }
+        panel.waveformView.onMicCueChange = { [weak coordinator] change in
+            coordinator?.micCueChanged(change)
         }
         return coordinator
     }
@@ -486,8 +485,24 @@ private enum QARenderRunner {
         }
 
         // s01: Starting mic (fixed 320x86, muted gray dot + Starting… + Esc)
-        panel.waveformView.applyQASnapshot(startingMic: true)
+        panel.waveformView.applyQASnapshot(mic: .starting(captionShown: true))
         snapView2x(panel.waveformView, "s01_panel_starting_mic.png")
+
+        // s01n: No sound 3 s after the start (dotted line, grey 0:00, amber symbol + the mic's name)
+        panel.waveformView.applyQASnapshot(mic: .noSound(.start), micName: "Desk Mic (A02)")
+        snapView2x(panel.waveformView, "s01n_panel_no_sound_start.png")
+
+        // s01m: No sound mid-take, two parts done (timer runs, bars flat after the dropout)
+        let droppedLevels = sampleLevels.enumerated().map { $0.offset < 30 ? $0.element : 0 }
+        panel.waveformView.applyQASnapshot(
+            mic: .noSound(.mid), micName: "Desk Mic (A02)",
+            recordingLevels: droppedLevels, durationSeconds: 614, completedParts: 2
+        )
+        snapView2x(panel.waveformView, "s01m_panel_no_sound_mid.png")
+
+        // s01l: A long mic name, to see where it's cut
+        panel.waveformView.applyQASnapshot(mic: .noSound(.start), micName: "MacBook Pro Microphone (External USB Audio Interface)")
+        snapView2x(panel.waveformView, "s01l_panel_no_sound_long_name.png")
 
         // s02: Recording (Ember 320x86, vermilion hairlines + 31pt timer + Recording + esc)
         panel.waveformView.applyQASnapshot(recordingLevels: sampleLevels, durationSeconds: 14)
@@ -524,6 +539,11 @@ private enum QARenderRunner {
         panel.waveformView.applyQASnapshot(settledLevels: sampleLevels, durationSeconds: 14)
         panel.waveformView.showError(GroqError.networkUnavailable.presentation.message, action: .retry)
         snapView2x(panel.waveformView, "s06_panel_error_retry.png")
+
+        // s06n: Stop on a take with no sound (stays until Esc or a new take)
+        panel.waveformView.applyQASnapshot(settledLevels: [], durationSeconds: 0)
+        panel.waveformView.showError(SharedStrings.noSound(from: "Desk Mic (A02)"), action: .dismissOnly)
+        snapView2x(panel.waveformView, "s06n_panel_no_sound_stopped.png")
 
         // s07: Error with single Settings pill
         panel.waveformView.applyQASnapshot(settledLevels: [], durationSeconds: 0)

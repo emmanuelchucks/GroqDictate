@@ -19,12 +19,19 @@ final class AudioRecorder {
         let override = UserDefaults.standard.double(forKey: "part-seconds")
         return override > 0 ? max(10, override) : 5 * 60
     }
-    private struct BufferDiagnostics {
+    struct BufferDiagnostics {
         var totalSamples = 0
         var inputPeak: Float = 0
         var inputSumSquares: Double = 0
         /// Samples at full scale: the mic itself clipping.
         var clippedSamples = 0
+        /// Exact zeros before the first non-zero sample; all of them when there is none.
+        var leadingZeros = 0
+        /// The longest run of exact zeros between two non-zero samples.
+        var longestInnerZeros = 0
+        /// Exact zeros after the last non-zero sample (the run still open).
+        var trailingZeros = 0
+        var hasSound = false
 
         mutating func observe(_ sample: Int16) {
             let value = Float(sample) / 32768.0
@@ -34,41 +41,51 @@ final class AudioRecorder {
             if sample == .max || sample == .min {
                 clippedSamples += 1
             }
+            if sample == 0 {
+                trailingZeros += 1
+            } else {
+                if hasSound {
+                    longestInnerZeros = max(longestInnerZeros, trailingZeros)
+                } else {
+                    leadingZeros = trailingZeros
+                    hasSound = true
+                }
+                trailingZeros = 0
+            }
         }
     }
 
-    private struct RecordingDiagnostics {
-        var totalSamples = 0
+    /// The take so far: loudness, and where it had sound.
+    struct RecordingDiagnostics {
+        var samples = 0
         var inputPeak: Float = 0
         var inputSumSquares: Double = 0
         var clippedSamples = 0
-        var writtenSamples = 0
-        var firstNonzeroWrittenSample: Int?
-        var lastNonzeroWrittenSample: Int?
+        var firstNonzeroSample: Int?
+        /// Exact zeros since the last non-zero sample, once the take has had sound.
+        var zerosSinceSound = 0
+        var longestZeroGap = 0
+        /// Whether the part being written has had a non-zero sample.
+        var partHadSound = false
+        var partsWithoutSound = 0
 
         mutating func merge(_ buffer: BufferDiagnostics) {
-            totalSamples += buffer.totalSamples
+            if buffer.hasSound {
+                if firstNonzeroSample == nil {
+                    firstNonzeroSample = samples + buffer.leadingZeros
+                } else {
+                    longestZeroGap = max(longestZeroGap, zerosSinceSound + buffer.leadingZeros)
+                }
+                longestZeroGap = max(longestZeroGap, buffer.longestInnerZeros)
+                zerosSinceSound = buffer.trailingZeros
+                partHadSound = true
+            } else if firstNonzeroSample != nil {
+                zerosSinceSound += buffer.totalSamples
+            }
+            samples += buffer.totalSamples
             inputPeak = max(inputPeak, buffer.inputPeak)
             inputSumSquares += buffer.inputSumSquares
             clippedSamples += buffer.clippedSamples
-        }
-
-        mutating func observeWrittenPCM(_ data: Data) {
-            let sampleCount = data.count / 2
-            guard sampleCount > 0 else { return }
-
-            data.withUnsafeBytes { rawBuffer in
-                let samples = rawBuffer.bindMemory(to: Int16.self)
-                for index in 0..<sampleCount where samples[index] != 0 {
-                    let absoluteIndex = writtenSamples + index
-                    if firstNonzeroWrittenSample == nil {
-                        firstNonzeroWrittenSample = absoluteIndex
-                    }
-                    lastNonzeroWrittenSample = absoluteIndex
-                }
-            }
-
-            writtenSamples += sampleCount
         }
     }
 
@@ -97,7 +114,15 @@ final class AudioRecorder {
         levelLock.withLock { _liveReadings }
     }
 
+    /// When the take last had sound; `MicCue` reads it to tell a dead mic from a waking one.
+    var micInput: MicInput {
+        levelLock.withLock { _micInput }
+    }
+
     private var _liveReadings = WaveformReadings()
+    private var _micInput = MicInput()
+    /// The take `_liveReadings` and `_micInput` belong to, so a buffer from one that ended can't write to the next.
+    private var levelSessionID: UUID?
     private let levelLock = NSLock()
 
     private struct RecordingSession {
@@ -130,6 +155,9 @@ final class AudioRecorder {
     private var pendingPartPostProcessGroup = DispatchGroup()
     private var queueOwnerRetain: Unmanaged<AudioRecorder>?
     private var preparedDeviceUID: String?
+    /// The device the queue was set to; nil when it follows the system's default input,
+    /// including when setting the picked device failed.
+    private var inputDeviceUID: String?
     private var isInputQueueStopping = false
     private var isInputQueueIdleStopped = false
     private var isInputQueueWarm = false
@@ -141,12 +169,10 @@ final class AudioRecorder {
     private var stopShouldProcessRecording = true
     private var stopCompletion: ((RecordedPart?) -> Void)?
     private var firstBufferObserved = false
-    private var recordingReadyObserved = false
     private var recordingRequestedAt: CFAbsoluteTime?
     private var stopRequestedAt: CFAbsoluteTime?
     private var stopDrainBuffersRemaining = 0
     private var stopDrainCompletionScheduled = false
-    private var recordingReadyHandler: (() -> Void)?
     private var partReadyHandler: ((RecordedPart) -> Void)?
 
     private let sessionRootURL = FileManager.default.temporaryDirectory
@@ -156,10 +182,6 @@ final class AudioRecorder {
     private static let bufferSize: UInt32 = 4096
     private static let bufferCount = 3
     private static let stopDrainTimeoutSeconds: TimeInterval = 1.0
-
-    func setRecordingReadyHandler(_ handler: (() -> Void)?) {
-        stateLock.withLock { recordingReadyHandler = handler }
-    }
 
     func setPartReadyHandler(_ handler: ((RecordedPart) -> Void)?) {
         stateLock.withLock { partReadyHandler = handler }
@@ -199,12 +221,15 @@ final class AudioRecorder {
         stopShouldProcessRecording = true
         stopCompletion = nil
         firstBufferObserved = false
-        recordingReadyObserved = false
         recordingRequestedAt = requestedAt
         stopRequestedAt = nil
         stopDrainBuffersRemaining = 0
         stopDrainCompletionScheduled = false
-        levelLock.withLock { _liveReadings = WaveformReadings(endingAt: ProcessInfo.processInfo.systemUptime) }
+        levelLock.withLock {
+            _liveReadings = WaveformReadings(endingAt: ProcessInfo.processInfo.systemUptime)
+            _micInput = MicInput()
+            levelSessionID = session.id
+        }
         writeWAVHeader(dataSize: 0)
         isRecording = true
         stateLock.unlock()
@@ -300,7 +325,6 @@ final class AudioRecorder {
         stopDrainBuffersRemaining = 0
         stopDrainCompletionScheduled = false
         firstBufferObserved = false
-        recordingReadyObserved = false
         recordingRequestedAt = nil
         try? fileHandle?.close()
         fileHandle = nil
@@ -311,6 +335,10 @@ final class AudioRecorder {
         sessionToCleanup = currentSession
         currentSession = nil
         stateLock.unlock()
+        levelLock.withLock {
+            _micInput = MicInput()
+            levelSessionID = nil
+        }
 
         if let sessionToCleanup {
             cleanupSession(sessionToCleanup)
@@ -332,8 +360,10 @@ final class AudioRecorder {
         var needsWarmNonzeroScan = false
         var firstWarmBufferElapsedMs: Double?
         var shouldPauseAfterIdleWarmup = false
+        var sessionID: UUID?
 
         stateLock.lock()
+        sessionID = currentSession?.id
         shouldReenqueue = audioQueue == queue && !isInputQueueStopping && !isInputQueueIdleStopped
         shouldWrite = fileHandle != nil && (isRecording || (isStopping && stopShouldProcessRecording && stopDrainBuffersRemaining > 0))
         needsWarmNonzeroScan = !warmFirstNonzeroObserved
@@ -364,17 +394,17 @@ final class AudioRecorder {
         let samples = buffer.pointee.mAudioData.bindMemory(to: Int16.self, capacity: sampleCount)
 
         var diagnostics = BufferDiagnostics()
-        var hasNonzeroOutput = false
-
         for index in 0..<sampleCount {
             diagnostics.observe(samples[index])
-            if samples[index] != 0 {
-                hasNonzeroOutput = true
-            }
         }
+        let hasNonzeroOutput = diagnostics.hasSound
 
         let arrivedAt = ProcessInfo.processInfo.systemUptime
         levelLock.withLock {
+            guard levelSessionID == sessionID else { return }
+            if hasNonzeroOutput {
+                _micInput.heard(at: arrivedAt)
+            }
             _liveReadings.append(
                 samples: UnsafeBufferPointer(start: UnsafePointer(samples), count: sampleCount),
                 sampleRate: Self.sampleRate,
@@ -388,18 +418,12 @@ final class AudioRecorder {
         var rolledPart: RolledPart?
         var firstWarmNonzeroElapsedMs: Double?
         var firstLiveBufferElapsedMs: Double?
-        var recordingReadyCallback: (() -> Void)?
 
         stateLock.lock()
         if hasNonzeroOutput, !warmFirstNonzeroObserved {
             warmFirstNonzeroObserved = true
             firstWarmNonzeroElapsedMs = elapsedMs(since: warmStartRequestedAt)
         }
-        if hasNonzeroOutput, !recordingReadyObserved {
-            recordingReadyObserved = true
-            recordingReadyCallback = recordingReadyHandler
-        }
-
         if !firstBufferObserved {
             firstBufferObserved = true
             firstLiveBufferElapsedMs = elapsedMs(since: recordingRequestedAt)
@@ -424,7 +448,6 @@ final class AudioRecorder {
             postProcessRolledPart(rolledPart)
         }
 
-        recordingReadyCallback?()
         logFirstWarmBufferIfNeeded(firstWarmBufferElapsedMs)
 
         if let firstWarmNonzeroElapsedMs {
@@ -508,18 +531,33 @@ final class AudioRecorder {
         }
     }
 
+    /// Ends the part being written and starts the next. A part without sound is
+    /// deleted rather than handed over: there's nothing in it to transcribe.
     private func rollOverCurrentPartLocked() -> RolledPart? {
         guard let session = currentSession else { return nil }
         let completedIndex = currentPartIndex
         let completedWavURL = session.wavURL(forPart: completedIndex)
         let completedUploadURL = session.uploadURL(forPart: completedIndex)
+        let completedHadSound = recordingDiagnostics.partHadSound
 
         finalizeWAVHeader()
         try? fileHandle?.close()
         fileHandle = nil
+        recordingDiagnostics.partHadSound = false
 
         let group = pendingPartPostProcessGroup
-        group.enter()
+        if completedHadSound {
+            group.enter()
+        } else {
+            recordingDiagnostics.partsWithoutSound += 1
+            try? FileManager.default.removeItem(at: completedWavURL)
+            AppLog.metric(
+                "audio_part_without_sound_skipped",
+                category: .audio,
+                level: .audit,
+                values: ["part_index": String(completedIndex)]
+            )
+        }
 
         let nextIndex = completedIndex + 1
         currentPartIndex = nextIndex
@@ -535,6 +573,7 @@ final class AudioRecorder {
             AppLog.error("failed to open rollover part \(nextIndex) (\(error.localizedDescription))", category: .audio)
         }
 
+        guard completedHadSound else { return nil }
         return RolledPart(
             session: session,
             index: completedIndex,
@@ -624,7 +663,7 @@ final class AudioRecorder {
             warmFirstNonzeroObserved = false
 
             try osCheck(AudioQueueAddPropertyListener(queue, kAudioQueueProperty_IsRunning, Self.runningPropertyCallback, userData))
-            setInputDevice(on: queue)
+            inputDeviceUID = setInputDevice(on: queue) ? targetDeviceUID : nil
             try allocateAndEnqueueBuffers(on: queue)
 
             AppLog.metric(
@@ -760,6 +799,7 @@ final class AudioRecorder {
         audioQueue = nil
         buffers.removeAll()
         preparedDeviceUID = nil
+        inputDeviceUID = nil
         isInputQueueIdleStopped = false
         isInputQueueWarm = false
         warmStartRequestedAt = nil
@@ -802,6 +842,7 @@ final class AudioRecorder {
         let completion: ((RecordedPart?) -> Void)?
         let finalPartIndex: Int
         let finalBytesWritten: UInt32
+        let finalPartHadSound: Bool
         let group: DispatchGroup
 
         stateLock.lock()
@@ -811,7 +852,6 @@ final class AudioRecorder {
             isRecording = false
             isStopping = false
             stopCompletion = nil
-            recordingReadyObserved = false
             recordingRequestedAt = nil
             stopRequestedAt = nil
             stopDrainBuffersRemaining = 0
@@ -822,6 +862,10 @@ final class AudioRecorder {
 
         finalPartIndex = currentPartIndex
         finalBytesWritten = bytesWritten
+        finalPartHadSound = recordingDiagnostics.partHadSound
+        if !finalPartHadSound && finalBytesWritten > 0 {
+            recordingDiagnostics.partsWithoutSound += 1
+        }
         group = pendingPartPostProcessGroup
 
         finalizeWAVHeader()
@@ -836,7 +880,6 @@ final class AudioRecorder {
         session = activeSession
         isStopping = false
         stopCompletion = nil
-        recordingReadyObserved = false
         recordingRequestedAt = nil
         stopRequestedAt = nil
         stopDrainBuffersRemaining = 0
@@ -847,7 +890,15 @@ final class AudioRecorder {
 
         if shouldProcess {
             stopInputQueueIfIdle(reason: "recording_completed")
-            if finalPartIndex > 0 && finalBytesWritten == 0 {
+            if !finalPartHadSound {
+                if finalBytesWritten > 0 {
+                    AppLog.metric(
+                        "audio_part_without_sound_skipped",
+                        category: .audio,
+                        level: .audit,
+                        values: ["part_index": String(finalPartIndex)]
+                    )
+                }
                 try? FileManager.default.removeItem(at: session.wavURL(forPart: finalPartIndex))
                 if let completion {
                     group.notify(queue: .main) { completion(nil) }
@@ -913,14 +964,11 @@ final class AudioRecorder {
         }
     }
 
-    private func writePCMDataToCurrentFileLocked(_ data: Data, diagnostics: BufferDiagnostics?) {
+    private func writePCMDataToCurrentFileLocked(_ data: Data, diagnostics: BufferDiagnostics) {
         guard !data.isEmpty else { return }
         fileHandle?.write(data)
         bytesWritten += UInt32(data.count)
-        recordingDiagnostics.observeWrittenPCM(data)
-        if let diagnostics {
-            recordingDiagnostics.merge(diagnostics)
-        }
+        recordingDiagnostics.merge(diagnostics)
     }
 
     private func logStopLatencyIfAvailable() {
@@ -1031,8 +1079,9 @@ final class AudioRecorder {
         Unmanaged<AudioRecorder>.fromOpaque(userData).takeUnretainedValue().handleQueueRunningPropertyChanged(queue)
     }
 
-    private func setInputDevice(on queue: AudioQueueRef) {
-        guard let uid = selectedDeviceUID, !uid.isEmpty else { return }
+    /// Whether the queue now records from the picked device rather than the default input.
+    private func setInputDevice(on queue: AudioQueueRef) -> Bool {
+        guard let uid = selectedDeviceUID, !uid.isEmpty else { return false }
         var cfUID: CFString? = uid as CFString
         let status = withUnsafeMutablePointer(to: &cfUID) { pointer in
             AudioQueueSetProperty(
@@ -1045,6 +1094,7 @@ final class AudioRecorder {
         if status != noErr {
             AppLog.error("failed to set input device '\(uid)' (status \(status))", category: .audio)
         }
+        return status == noErr
     }
 
     private func makeSession() throws -> RecordingSession {
@@ -1075,41 +1125,30 @@ final class AudioRecorder {
     }
 
     private func logRecordingDiagnostics() {
-        guard recordingDiagnostics.writtenSamples > 0 else { return }
-
-        let writtenSampleCount = Double(recordingDiagnostics.writtenSamples)
-        let recordingDurationMs = writtenSampleCount / Self.sampleRate * 1000
-        let captureSampleCount = Double(max(recordingDiagnostics.totalSamples, 1))
-        let inputRMS = recordingDiagnostics.totalSamples > 0
-            ? sqrt(recordingDiagnostics.inputSumSquares / captureSampleCount)
-            : 0
-        let clippedRatio = recordingDiagnostics.totalSamples > 0
-            ? Double(recordingDiagnostics.clippedSamples) / Double(recordingDiagnostics.totalSamples) * 100
-            : 0
-        let leadingZeroMs = Double(recordingDiagnostics.firstNonzeroWrittenSample ?? recordingDiagnostics.writtenSamples)
-            / Self.sampleRate * 1000
-        let trailingZeroSamples: Int
-        if let lastNonzero = recordingDiagnostics.lastNonzeroWrittenSample {
-            trailingZeroSamples = max(0, recordingDiagnostics.writtenSamples - lastNonzero - 1)
-        } else {
-            trailingZeroSamples = recordingDiagnostics.writtenSamples
-        }
-        let trailingZeroMs = Double(trailingZeroSamples) / Self.sampleRate * 1000
+        let diagnostics = recordingDiagnostics
+        func ms(_ samples: Int) -> String { String(format: "%.0f", Double(samples) / Self.sampleRate * 1000) }
+        let inputRMS = diagnostics.samples > 0 ? sqrt(diagnostics.inputSumSquares / Double(diagnostics.samples)) : 0
+        let clippedRatio = diagnostics.samples > 0 ? Double(diagnostics.clippedSamples) / Double(diagnostics.samples) * 100 : 0
+        let hadSound = diagnostics.firstNonzeroSample != nil
 
         AppLog.metric(
             "audio_capture_quality",
             category: .audio,
             level: .debug,
             values: [
-                "clipped": recordingDiagnostics.clippedSamples > 0 ? "true" : "false",
+                "clipped": diagnostics.clippedSamples > 0 ? "true" : "false",
                 "clipped_ratio_pct": String(format: "%.3f", clippedRatio),
-                "clipped_samples": String(recordingDiagnostics.clippedSamples),
-                "duration_ms": String(format: "%.0f", recordingDurationMs),
-                "input_peak_dbfs": Self.formatDBFS(recordingDiagnostics.inputPeak),
+                "clipped_samples": String(diagnostics.clippedSamples),
+                "duration_ms": ms(diagnostics.samples),
+                "had_sound": hadSound ? "true" : "false",
+                "input_peak_dbfs": Self.formatDBFS(diagnostics.inputPeak),
                 "input_rms_dbfs": Self.formatDBFS(Float(inputRMS)),
-                "leading_exact_zero_ms": String(format: "%.0f", leadingZeroMs),
-                "samples": String(recordingDiagnostics.writtenSamples),
-                "trailing_exact_zero_ms": String(format: "%.0f", trailingZeroMs)
+                "leading_exact_zero_ms": ms(diagnostics.firstNonzeroSample ?? diagnostics.samples),
+                // After the first sound, so a mic waking slowly isn't counted as a dropout.
+                "longest_zero_gap_ms": ms(max(diagnostics.longestZeroGap, diagnostics.zerosSinceSound)),
+                "parts_without_sound": String(diagnostics.partsWithoutSound),
+                "samples": String(diagnostics.samples),
+                "trailing_exact_zero_ms": ms(hadSound ? diagnostics.zerosSinceSound : diagnostics.samples)
             ]
         )
     }
@@ -1199,6 +1238,49 @@ final class AudioRecorder {
             let uid = stringProperty(kAudioDevicePropertyDeviceUID, of: id)
             return AudioDevice(uid: uid, name: name, deviceID: id)
         }
+    }
+
+    /// The name of the mic the take records from: the picked device, or the
+    /// system's default input, read from CoreAudio each time so it follows a switch.
+    func inputName() -> String? {
+        let deviceID = inputDeviceUID.flatMap(Self.deviceID(forUID:)) ?? Self.defaultInputDeviceID()
+        guard let deviceID else { return nil }
+        let name = Self.stringProperty(kAudioDevicePropertyDeviceNameCFString, of: deviceID)
+        return name.isEmpty ? nil : name
+    }
+
+    private static func defaultInputDeviceID() -> AudioDeviceID? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var deviceID = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &deviceID)
+        return status == noErr && deviceID != kAudioObjectUnknown ? deviceID : nil
+    }
+
+    private static func deviceID(forUID uid: String) -> AudioDeviceID? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var cfUID = uid as CFString
+        var deviceID = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = withUnsafeMutablePointer(to: &cfUID) { qualifier in
+            AudioObjectGetPropertyData(
+                AudioObjectID(kAudioObjectSystemObject),
+                &address,
+                UInt32(MemoryLayout<CFString>.size),
+                qualifier,
+                &size,
+                &deviceID
+            )
+        }
+        return status == noErr && deviceID != kAudioObjectUnknown ? deviceID : nil
     }
 
     private static func isHidden(_ deviceID: AudioDeviceID) -> Bool {

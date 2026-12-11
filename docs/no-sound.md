@@ -1,6 +1,6 @@
 # No sound from the mic (Mac)
 
-Status: design, not built. Reviewed once (Gemini 4 Neon, 11 Dec); its findings are folded in below.
+Status: built 11 Dec. Reviewed once before building (Gemini 4 Neon); its findings are folded in below.
 
 ## The problem
 
@@ -48,7 +48,7 @@ One fact, one rule, one renderer. Every time stamp is on `ProcessInfo.systemUpti
 
 - **The fact: `AudioRecorder`.** One per-buffer pass over the samples already finds non-zero samples. It now also does the zero-run tracking that `observeWrittenPCM` does in a second pass today, so that second pass goes. Two things come out of it:
   - `MicInput` (`firstSoundAt`, `lastSoundAt`: when the first and newest buffers holding a non-zero sample arrived). It's kept under `levelLock` with `liveReadings` and reset in `start()` and `cleanup()`. A buffer from a finished take can't stamp the next one, because writes check the session.
-  - `hadSound` per part and for the whole take: `RecordedPart.hadSound`, and the recorder's own answer for the take. A part's flag starts again at each rollover.
+  - Whether the part being written has had sound. A part without any is deleted at rollover or Stop rather than handed over, so the coordinator never sees a silent part, and a take had sound exactly when `MicInput.firstSoundAt` is set.
 
   Since the times only move forward when sound arrives, buffers that stop arriving altogether look the same as buffers of zeros, and that needs no timer of its own.
 - **The rule: `GroqDictateCore`, `MicCue`.** A small value made per take from its start time, fed `(now, MicInput)` each frame. It returns `.starting(captionShown:)`, `.live`, or `.noSound(.start | .mid)`, and reports each change with the exact silent gap when sound returns. It reads `StartingCue.grace` and `StartingCue.minimumShown` rather than copying them; the phone keeps using `StartingCue` as it does now. Its own values are 3 s at the start, 1.5 s mid-take and the 2 s mid-take hold. It has no clock of its own, so tests drive it with plain numbers. The wording is `SharedStrings.noSound(from: String?)`, which treats a missing or blank name as "the mic".
@@ -64,7 +64,8 @@ One fact, one rule, one renderer. Every time stamp is on `ProcessInfo.systemUpti
 ## Diagnostics
 
 - `audio_capture_quality` is logged for every take, including one where no buffer arrived (today it's skipped when no samples were written). It adds `had_sound`, `parts_without_sound`, and `longest_zero_gap_ms`: the longest run of exact zeros after the first sound, counting one still running at Stop. Leading zeros keep their own `leading_exact_zero_ms`, so a Bluetooth wake isn't counted as a dropout.
-- The coordinator logs `mic_live elapsed_ms`, `no_sound_shown phase=start|mid device=<name>`, `sound_returned gap_ms`, `part_without_sound_skipped index`, and the outcome `no_sound`, all with the workflow's metadata. `mic_live` replaces `recording_input_ready`, which went with the ready handler.
+- The coordinator logs `mic_live elapsed_ms`, `no_sound_shown phase=start|mid device=<name>`, `sound_returned gap_ms` and the outcome `no_sound`, all with the workflow's metadata. `mic_live` replaces `recording_input_ready`, which went with the ready handler.
+- The recorder logs `audio_part_without_sound_skipped part_index` for each part it drops.
 - The next dead mic is then one `grep` away, and `audio_recording_first_live_buffer` beside it says whether buffers were arriving at all.
 
 ## Not doing

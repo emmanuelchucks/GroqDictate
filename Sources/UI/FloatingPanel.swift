@@ -240,7 +240,6 @@ final class WaveformView: NSView {
 
     private enum DisplayState {
         case idle
-        case startingMic
         case recording
         case processing
         case notice(message: String, tone: NoticeTone)
@@ -249,9 +248,12 @@ final class WaveformView: NSView {
     }
 
     var onAction: (() -> Void)?
+    /// Each change in what the status line says about the mic, for the journal.
+    var onMicCueChange: ((MicCue.Change) -> Void)?
 
     private var displayState: DisplayState = .idle
-    private var recordingStartedAt: CFTimeInterval?
+    /// When the take's first sound arrived, on the system uptime clock; the timer counts from it.
+    private var recordingStartedAt: TimeInterval?
     private var capturedDurationSeconds: TimeInterval = 0
     private var completedPartCount: Int = 0
 
@@ -264,11 +266,11 @@ final class WaveformView: NSView {
     private var maxFrameGapMs: Double = 0
     private var activeAnimationState: DisplayState = .idle
     private weak var levelSource: AudioRecorder?
-    private var startingSince: CFTimeInterval?
-    /// When "Starting…" appeared; nil while it's held back (`StartingCue`).
-    private var startingLabelShownAt: CFTimeInterval?
-    /// The mic is live, but Starting stays until then so it doesn't flash.
-    private var recordingShowsAt: CFTimeInterval?
+    private var micCue: MicCue?
+    /// What the status line shows about the mic: `micCue`'s state, or a QA snapshot's.
+    private var shownMic: MicCue.State = .starting(captionShown: false)
+    private var micName: String?
+    private var micNameReadAt: TimeInterval?
 
     private let timerLabel = NSTextField(labelWithString: "0:00")
     private let partTickIcon = NSImageView()
@@ -295,54 +297,18 @@ final class WaveformView: NSView {
         nil
     }
 
-    func setStartingMic(levelSource: AudioRecorder) {
+    func setRecording(levelSource: AudioRecorder) {
         self.levelSource = levelSource
-        displayState = .startingMic
-        startingSince = CACurrentMediaTime()
-        startingLabelShownAt = nil
-        recordingShowsAt = nil
+        displayState = .recording
+        micCue = MicCue(startedAt: ProcessInfo.processInfo.systemUptime)
+        shownMic = .starting(captionShown: false)
+        micName = nil
+        micNameReadAt = nil
         recordingStartedAt = nil
         capturedDurationSeconds = 0
         completedPartCount = 0
         lastRenderedSecond = -1
         barsView.reset(mode: .startingMic)
-        applyDisplayState()
-        startAnimating()
-    }
-
-    func setRecording(levelSource: AudioRecorder) {
-        self.levelSource = levelSource
-        if case .startingMic = displayState {
-            let now = CACurrentMediaTime()
-            recordingStartedAt = now
-            let hold = StartingCue.holdAfterLive(shownFor: startingLabelShownAt.map { now - $0 })
-            if hold > 0 {
-                recordingShowsAt = now + hold
-                return
-            }
-        }
-        showRecording()
-    }
-
-    private func showRecording() {
-        recordingShowsAt = nil
-        let preserveBars: Bool
-        if case .startingMic = displayState {
-            preserveBars = true
-        } else {
-            preserveBars = false
-        }
-        displayState = .recording
-        if recordingStartedAt == nil {
-            recordingStartedAt = CACurrentMediaTime()
-        }
-        capturedDurationSeconds = 0
-        lastRenderedSecond = -1
-        if preserveBars {
-            barsView.setModePreservingBars(.recording)
-        } else {
-            barsView.reset(mode: .recording)
-        }
         applyDisplayState()
         startAnimating()
     }
@@ -358,7 +324,7 @@ final class WaveformView: NSView {
 
     func setProcessing() {
         if let started = recordingStartedAt {
-            capturedDurationSeconds = max(0, CACurrentMediaTime() - started)
+            capturedDurationSeconds = max(0, ProcessInfo.processInfo.systemUptime - started)
         }
         recordingStartedAt = nil
         displayState = .processing
@@ -403,7 +369,8 @@ final class WaveformView: NSView {
 
     #if DEBUG
     func applyQASnapshot(
-        startingMic: Bool = false,
+        mic: MicCue.State? = nil,
+        micName: String? = nil,
         recordingLevels: [CGFloat]? = nil,
         processingLevels: [CGFloat]? = nil,
         settledLevels: [CGFloat]? = nil,
@@ -414,12 +381,15 @@ final class WaveformView: NSView {
         capturedDurationSeconds = durationSeconds
         completedPartCount = completedParts
         recordingStartedAt = nil
-        if startingMic {
-            displayState = .startingMic
-            startingLabelShownAt = CACurrentMediaTime()
+        micCue = nil
+        self.micName = micName
+        if let mic, !Self.drawsLive(mic) {
+            displayState = .recording
+            shownMic = mic
             barsView.reset(mode: .startingMic)
         } else if let levels = recordingLevels {
             displayState = .recording
+            shownMic = mic ?? .live
             barsView.setSnapshotBars(levels, mode: .recording)
         } else if let levels = processingLevels {
             displayState = .processing
@@ -428,10 +398,6 @@ final class WaveformView: NSView {
             barsView.setSnapshotBars(levels, mode: .settled)
         }
         applyDisplayState()
-        if case .recording = displayState {
-            timerLabel.stringValue = Self.formatDuration(durationSeconds)
-            needsLayout = true
-        }
     }
     #endif
 
@@ -497,29 +463,71 @@ final class WaveformView: NSView {
         }
 
         switch displayState {
-        case .startingMic:
-            showLiveReadings()
-            if let recordingShowsAt {
-                if now >= recordingShowsAt { showRecording() }
-            } else if startingLabelShownAt == nil, let startingSince, now - startingSince >= StartingCue.grace {
-                startingLabelShownAt = now
-                applyDisplayState()
-            }
         case .recording:
             showLiveReadings()
-            if let started = recordingStartedAt {
-                let elapsed = max(0, now - started)
-                let wholeSec = Int(elapsed)
-                if wholeSec != lastRenderedSecond {
-                    lastRenderedSecond = wholeSec
-                    timerLabel.stringValue = Self.formatDuration(elapsed)
-                    needsLayout = true
-                }
-            }
+            updateMic()
         case .processing:
             barsView.advanceProcessing(dt: dt)
         case .idle, .notice, .discarded, .error:
             break
+        }
+    }
+
+    /// Advances the take's `MicCue` and shows what it says: Starting, Recording, or no sound from the mic.
+    private func updateMic() {
+        guard var cue = micCue, let levelSource else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let input = levelSource.micInput
+        let changes = cue.update(now: now, input: input)
+        micCue = cue
+        changes.forEach { onMicCueChange?($0) }
+
+        var changed = false
+        if cue.state != shownMic {
+            if Self.drawsLive(cue.state), !Self.drawsLive(shownMic) {
+                barsView.setModePreservingBars(.recording)
+            }
+            shownMic = cue.state
+            changed = true
+        }
+        if case .noSound = shownMic {
+            // Read again each second, so a switch to another silent mic names that one.
+            if micNameReadAt.map({ now - $0 >= 1 }) ?? true {
+                micNameReadAt = now
+                let name = levelSource.inputName()
+                if name != micName {
+                    micName = name
+                    changed = true
+                }
+            }
+        } else {
+            micNameReadAt = nil
+        }
+        if Self.drawsLive(shownMic), recordingStartedAt == nil {
+            recordingStartedAt = input.firstSoundAt ?? now
+            lastRenderedSecond = -1
+            changed = true
+        }
+        if changed {
+            applyDisplayState()
+        }
+
+        if let started = recordingStartedAt, Self.drawsLive(shownMic) {
+            let elapsed = max(0, now - started)
+            let wholeSec = Int(elapsed)
+            if wholeSec != lastRenderedSecond {
+                lastRenderedSecond = wholeSec
+                timerLabel.stringValue = Self.formatDuration(elapsed)
+                needsLayout = true
+            }
+        }
+    }
+
+    /// Once the mic has had sound the take runs: timer, live bars and part ticks.
+    private static func drawsLive(_ state: MicCue.State) -> Bool {
+        switch state {
+        case .live, .noSound(.mid): return true
+        case .starting, .noSound(.start): return false
         }
     }
 
@@ -595,32 +603,40 @@ final class WaveformView: NSView {
         case .idle:
             break
 
-        case .startingMic:
-            timerLabel.isHidden = false
-            timerLabel.textColor = EmberHUDPalette.inkTertiary
-            timerLabel.stringValue = Self.formatDuration(0)
-            barsView.isHidden = false
-            // Shown only if the mic is slow to open (`StartingCue`), so a quick start doesn't flicker.
-            statusLabel.isHidden = startingLabelShownAt == nil
-            statusLabel.stringValue = SharedStrings.starting
-            hintLabel.isHidden = false
-
         case .recording:
             timerLabel.isHidden = false
-            timerLabel.stringValue = Self.formatDuration(
-                recordingStartedAt.map { max(0, CACurrentMediaTime() - $0) } ?? capturedDurationSeconds
-            )
-            if completedPartCount > 0 {
-                partTickIcon.isHidden = false
-                if completedPartCount > 1 {
-                    partTickCountLabel.isHidden = false
-                    partTickCountLabel.stringValue = "\(completedPartCount)"
-                }
-            }
             barsView.isHidden = false
-            statusLabel.isHidden = false
-            statusLabel.stringValue = AppStrings.Panel.recording
             hintLabel.isHidden = false
+            if Self.drawsLive(shownMic) {
+                timerLabel.stringValue = Self.formatDuration(
+                    recordingStartedAt.map { max(0, ProcessInfo.processInfo.systemUptime - $0) } ?? capturedDurationSeconds
+                )
+                if completedPartCount > 0 {
+                    partTickIcon.isHidden = false
+                    if completedPartCount > 1 {
+                        partTickCountLabel.isHidden = false
+                        partTickCountLabel.stringValue = "\(completedPartCount)"
+                    }
+                }
+            } else {
+                timerLabel.textColor = EmberHUDPalette.inkTertiary
+                timerLabel.stringValue = Self.formatDuration(0)
+            }
+            switch shownMic {
+            case .starting(let captionShown):
+                // Shown only if the mic is slow to open (`StartingCue`), so a quick start doesn't flicker.
+                statusLabel.isHidden = !captionShown
+                statusLabel.stringValue = SharedStrings.starting
+            case .live:
+                statusLabel.isHidden = false
+                statusLabel.stringValue = AppStrings.Panel.recording
+            case .noSound:
+                statusIconView.isHidden = false
+                configureStatusIcon(symbolName: "exclamationmark.triangle.fill", pointSize: 12, weight: .semibold, tint: EmberHUDPalette.need)
+                statusLabel.isHidden = false
+                statusLabel.textColor = EmberHUDPalette.ink
+                statusLabel.stringValue = SharedStrings.noSound(from: micName)
+            }
 
         case .processing:
             timerLabel.isHidden = false
@@ -737,7 +753,7 @@ final class WaveformView: NSView {
             subStatusLabel.frame = NSRect(x: leftPad, y: bottomY, width: textW, height: subH)
             statusLabel.frame = NSRect(x: leftPad, y: bottomY + subH + gap, width: textW, height: titleH)
 
-        case .idle, .startingMic, .recording, .processing, .notice:
+        case .idle, .recording, .processing, .notice:
             // Top row: 31pt timer on left (+ optional part-done tick), 40pt hairline wave on right.
             let topRowY: CGFloat = 33
             let topRowH: CGFloat = 40
@@ -817,7 +833,6 @@ final class WaveformView: NSView {
     private func describe(_ state: DisplayState) -> String {
         switch state {
         case .idle: return "idle"
-        case .startingMic: return "startingMic"
         case .recording: return "recording"
         case .processing: return "processing"
         case .notice: return "notice"

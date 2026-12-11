@@ -7,6 +7,12 @@ public enum SharedStrings {
     public static let micDenied = "Mic access denied"
     /// A failure that isn't Groq's, with the take kept for Retry.
     public static let audioSaved = "Transcription stopped. Audio saved."
+
+    /// The mic sends only silence (`MicCue`); naming it says where to look.
+    public static func noSound(from micName: String?) -> String {
+        let name = micName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return "No sound from \(name.isEmpty ? "the mic" : name)"
+    }
 }
 
 /// A transcription failure as each surface shows it: one short line, and what to offer beside it.

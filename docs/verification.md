@@ -84,6 +84,7 @@ Run these against a Debug or release-candidate build when the touched area warra
 8. Press `Esc` while recording and while processing; confirm the panel dismisses and late work is ignored.
 9. Record speech, stop, and confirm Transcribing shows the take's own bars, the same shape Recording ended on; a quick mic goes straight to Recording without "Starting…" (`audio_recording_first_live_buffer` in `diagnostics.jsonl` gives the start time).
 10. Record a few seconds of silence and confirm "No speech detected" shows with no Retry, then clears.
+10a. A mic that sends no sound: `scripts/verify/no-sound.sh` (on the Mac) stops the bridge that feeds Desk Mic (A02) and checks the notice at the start, Recording when sound arrives, the notice and gap mid-take, and a silent Stop that uploads nothing and stays until Esc. It takes his mic for about a minute and refuses while he's busy.
 11. In `diagnostics.jsonl`, `audio_preprocess` shows `output_format=m4a` for each part.
 
 ### How it looks
