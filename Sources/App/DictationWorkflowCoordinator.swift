@@ -422,7 +422,11 @@ final class DictationWorkflowCoordinator {
         currentTranscriptionTask = nil
         sessionParts = []
         recordingFinished = false
-        showError(kind: .noSound, message: SharedStrings.noSound(from: recorder.inputName()), action: .dismissOnly)
+        // The take's own line stays as it was, in the panel's compact layout, so the mic's name fits.
+        AppLog.audit("showing error kind=noSound", category: .ui, metadata: workflowMetadata(["error_kind": "noSound"], includeTargetApp: true))
+        invalidatePanelNotice()
+        transition(to: .error(.noSound), reason: "error shown")
+        ui.showNotice(SharedStrings.noSound(from: recorder.inputName()), .attention)
         completeWorkflowIfNeeded(outcome: "no_sound", reason: "the mic sent only silence")
     }
 

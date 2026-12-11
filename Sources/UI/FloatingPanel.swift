@@ -234,6 +234,8 @@ final class WaveformView: NSView {
     enum NoticeTone: Equatable {
         case success
         case warning
+        /// A warning that stays until Esc, such as a take whose mic sent no sound.
+        case attention
         /// An outcome with nothing to act on, such as no speech: no symbol.
         case quiet
     }
@@ -654,12 +656,13 @@ final class WaveformView: NSView {
             case .success:
                 statusIconView.isHidden = false
                 configureStatusIcon(symbolName: "checkmark", pointSize: 11.5, weight: .bold, tint: EmberHUDPalette.ink)
-            case .warning:
+            case .warning, .attention:
                 statusIconView.isHidden = false
                 configureStatusIcon(symbolName: "exclamationmark.triangle.fill", pointSize: 12, weight: .semibold, tint: EmberHUDPalette.need)
             case .quiet:
                 break
             }
+            hintLabel.isHidden = tone != .attention
             statusLabel.isHidden = false
             statusLabel.textColor = EmberHUDPalette.ink
             statusLabel.stringValue = message

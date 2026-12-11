@@ -385,7 +385,7 @@ final class DictationMultiPartTests: XCTestCase {
     @MainActor
     func testStopOnATakeWithoutSoundUploadsNothingAndNamesTheMicEvenWithoutAKey() async {
         let calls = RecordedCalls()
-        var shownErrors: [(String, WaveformView.ErrorAction)] = []
+        var shown: [(String, WaveformView.NoticeTone)] = []
         let coordinator = makeCoordinator(
             transcribeAudio: { url, _, prompt in
                 await calls.record(file: url.lastPathComponent, prompt: prompt)
@@ -393,7 +393,7 @@ final class DictationMultiPartTests: XCTestCase {
             },
             loadConfig: { nil },
             writeClipboard: { _ in true },
-            onError: { shownErrors.append(($0, $1)) }
+            onNotice: { shown.append(($0, $1)) }
         )
 
         coordinator.beginSimulatedRecordingForTesting(startedAgo: 37, hadSound: false)
@@ -402,9 +402,9 @@ final class DictationMultiPartTests: XCTestCase {
         XCTAssertEqual(coordinator.state, .error(.noSound))
         let uploads = await calls.count()
         XCTAssertEqual(uploads, 0)
-        XCTAssertEqual(shownErrors.count, 1)
-        XCTAssertTrue(shownErrors[0].0.hasPrefix("No sound from "), shownErrors[0].0)
-        XCTAssertEqual(shownErrors[0].1, .dismissOnly, "nothing to retry")
+        XCTAssertEqual(shown.count, 1)
+        XCTAssertTrue(shown[0].0.hasPrefix("No sound from "), shown[0].0)
+        XCTAssertEqual(shown[0].1, .attention, "stays until Esc, with nothing to retry")
         XCTAssertEqual(DictationWorkflowCoordinator.toggleAction(for: coordinator.state), .handleError(.noSound), "Right ⌘ starts a new take")
 
         coordinator.handleEscape(source: "global_escape")
@@ -430,7 +430,7 @@ final class DictationMultiPartTests: XCTestCase {
     @MainActor
     func testATakeWhoseOnlyPartHadNoSoundEndsAsNoSoundNotNoSpeech() async {
         let calls = RecordedCalls()
-        var shownErrors: [String] = []
+        var errors: [String] = []
         var notices: [String] = []
         let coordinator = makeCoordinator(
             transcribeAudio: { url, _, prompt in
@@ -438,7 +438,7 @@ final class DictationMultiPartTests: XCTestCase {
                 return GroqTranscript(text: "", segments: [], duration: 0)
             },
             writeClipboard: { _ in true },
-            onError: { message, _ in shownErrors.append(message) },
+            onError: { message, _ in errors.append(message) },
             onNotice: { message, _ in notices.append(message) }
         )
 
@@ -449,8 +449,9 @@ final class DictationMultiPartTests: XCTestCase {
         XCTAssertEqual(coordinator.state, .error(.noSound))
         let uploads = await calls.count()
         XCTAssertEqual(uploads, 0)
-        XCTAssertEqual(shownErrors.count, 1)
-        XCTAssertTrue(notices.isEmpty)
+        XCTAssertTrue(errors.isEmpty)
+        XCTAssertEqual(notices.count, 1)
+        XCTAssertTrue(notices[0].hasPrefix("No sound from "), "not No speech detected")
     }
 
     @MainActor

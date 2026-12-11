@@ -542,7 +542,7 @@ private enum QARenderRunner {
 
         // s06n: Stop on a take with no sound (stays until Esc or a new take)
         panel.waveformView.applyQASnapshot(settledLevels: [], durationSeconds: 0)
-        panel.waveformView.showError(SharedStrings.noSound(from: "Desk Mic (A02)"), action: .dismissOnly)
+        panel.waveformView.showNotice(SharedStrings.noSound(from: "Desk Mic (A02)"), tone: .attention)
         snapView2x(panel.waveformView, "s06n_panel_no_sound_stopped.png")
 
         // s07: Error with single Settings pill
