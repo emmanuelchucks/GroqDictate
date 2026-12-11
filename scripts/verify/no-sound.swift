@@ -1,14 +1,14 @@
 import Cocoa
 
-// Silences Desk Mic (A02) by stopping the bridge that feeds it, as on 10 Dec, and checks
-// what the installed GroqDictate writes to its journal: the notice at the start, Recording
-// once sound arrives, the notice mid-take and its gap, and a silent Stop that uploads nothing.
-// Usage: no-sound <journal-path> <bridge-plist>
+// Silences Desk Mic (A02) as on 10 Dec: the A02's packets are dropped at the Mac's firewall, so
+// the bridge keeps running and writes exact zeros. Checks what the installed GroqDictate writes
+// to its journal: the notice at the start, Recording once sound arrives, the notice mid-take and
+// its gap, and a silent Stop that uploads nothing.
+// Usage: no-sound <journal-path> <pf-anchor>
 
 setvbuf(stdout, nil, _IONBF, 0)
 let journal = URL(fileURLWithPath: CommandLine.arguments[1])
-let bridgePlist = CommandLine.arguments[2]
-let bridge = "gui/\(getuid())/com.emmanuelchucks.phone-mic"
+let anchor = CommandLine.arguments[2]
 
 let source = CGEventSource(stateID: .hidSystemState)
 func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
@@ -26,15 +26,30 @@ func escape() {
     CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: false)!.post(tap: .cghidEventTap)
     wait(0.8)
 }
-func launchctl(_ arguments: [String]) {
+func pfctl(_ arguments: [String], input: String? = nil) {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-    process.arguments = arguments
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+    process.arguments = ["-n", "/sbin/pfctl", "-q"] + arguments
+    let pipe = Pipe()
+    process.standardInput = pipe
+    process.standardError = FileHandle.nullDevice
     try? process.run()
+    if let input { pipe.fileHandleForWriting.write(Data(input.utf8)) }
+    try? pipe.fileHandleForWriting.close()
     process.waitUntilExit()
 }
-func stopBridge() { launchctl(["bootout", bridge]); wait(1.5) }
-func startBridge() { launchctl(["bootstrap", "gui/\(getuid())", bridgePlist]) }
+/// Both ways: the Mac's heartbeats would otherwise recreate the state that lets the A02's audio past the rules.
+func silenceMic() {
+    pfctl(["-a", anchor, "-f", "-"], input: """
+        block drop out quick proto udp from any to 192.168.2.3 port 47890
+        block drop in quick proto udp from 192.168.2.3 port 47890
+
+        """)
+    pfctl(["-k", "192.168.2.1", "-k", "192.168.2.3"])
+    pfctl(["-k", "192.168.2.3"])
+    wait(1.5)
+}
+func restoreMic() { pfctl(["-a", anchor, "-F", "rules"]) }
 
 func journalSize() -> Int { (try? Data(contentsOf: journal).count) ?? 0 }
 func messages(since offset: Int) -> [String] {
@@ -68,7 +83,7 @@ func check(_ name: String, _ ok: Bool, _ detail: String = "") {
 }
 
 // 1. A silent mic at the start: the notice at 3 s, naming Desk Mic.
-stopBridge()
+silenceMic()
 var offset = journalSize()
 let pressed = Date()
 rightCommand()
@@ -79,7 +94,7 @@ check("silent at the start: notice by 3.6 s", shown.map { $0.after <= 3.6 && $0.
 check("it names the mic", shown?.line.contains("device=Desk Mic (A02)") ?? false)
 
 // 2. Sound arrives: Recording.
-startBridge()
+restoreMic()
 let live = waitFor("metric=mic_live", since: offset, timeout: 20)
 let liveAt = Date()
 check("sound arrives: Recording", live != nil, live.map { String(format: "after %.1f s", $0.after) } ?? "no sound in 20 s")
@@ -87,10 +102,10 @@ check("sound arrives: Recording", live != nil, live.map { String(format: "after 
 // 3. Sound stops mid-take, then comes back: the notice, and the gap.
 wait(2)
 offset = journalSize()
-stopBridge()
+silenceMic()
 let mid = waitFor("metric=no_sound_shown", since: offset, timeout: 5)
 check("silent mid-take: notice", mid?.line.contains("phase=mid") ?? false, mid?.line ?? "never shown")
-startBridge()
+restoreMic()
 let back = waitFor("metric=sound_returned", since: offset, timeout: 20)
 check("sound returns mid-take: gap logged", back.flatMap { value("gap_ms", in: $0.line) }.map { $0 >= 1500 } ?? false, back?.line ?? "not logged")
 wait(max(2.5, 11 - Date().timeIntervalSince(liveAt)))
@@ -100,7 +115,14 @@ check("Esc on a take with sound offers Undo", discarded)
 if discarded { escape() }
 
 // 4. Stop on a take that never had sound: nothing uploaded, the notice stays until Esc.
-stopBridge()
+// The bridge fades its last audio out for a moment after packets stop, and the mic's first
+// buffer after a restart can carry a few samples left from the take before: a short take,
+// cancelled, clears both, as an hour of dead mic did on 10 Dec.
+silenceMic()
+wait(3)
+rightCommand()
+wait(1)
+escape()
 offset = journalSize()
 rightCommand()
 wait(1.5)
@@ -118,5 +140,5 @@ escape()
 lines = messages(since: offset)
 check("Esc dismisses it", lines.contains { $0.contains("error(noSound) -> idle") })
 
-startBridge()
+restoreMic()
 exit(failures == 0 ? 0 : 1)

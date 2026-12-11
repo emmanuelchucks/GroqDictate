@@ -96,12 +96,13 @@ One fact, one rule, one renderer. Every time stamp is on `ProcessInfo.systemUpti
   - A silent take past a rollover uploads nothing, and Esc offers no Undo.
   - The existing Undo, Retry and multi-part tests pass unchanged.
 - **Replay before enabling:** run `MicCue` over the zero-run structure of every saved capture and the journal's 556 takes. No working take shows the notice. Ten do during the take: five all-zero takes over 3 s, the two late starts, and the 2.1, 3.0 and 20.8 s dropouts. The 2.9 s all-zero take ends in the Stop outcome instead, and the 0.6 s gap shows nothing.
-- **On the Mac, `scripts/verify/no-sound.sh`.** It refuses to run unless Desk Mic (A02) is the active input, GroqDictate is idle, no Call Assist call is live and the keyboard has been idle. An `EXIT` trap always restarts the bridge, so a failed run can't leave his mic dead. Then:
-  1. Stop the PhoneMicBridge LaunchAgent, so Desk Mic goes to zeros exactly as on 10 Dec. Start a take from Ghostty and assert `no_sound_shown phase=start device=Desk Mic (A02)` by 3.5 s.
-  2. Restart the bridge. Assert `sound_returned` and `mic_live`.
-  3. Stop the bridge again for 3 s. Assert `phase=mid`, then `sound_returned gap_ms≈3000`, then Esc.
-  4. Run a silent take stopped with Right ⌘. Assert `no_sound`, `had_sound=false`, no `groq_attempt_started`, and back to idle after Esc.
+- **On the Mac, `scripts/verify/no-sound.sh`.** It refuses to run unless Desk Mic (A02) is the active input, GroqDictate is idle, no Call Assist call is live and the keyboard has been idle. It silences Desk Mic as on 10 Dec: a rule in its own pf anchor (`com.apple/900.groqdictate-verify`) drops the A02's packets both ways, so the bridge keeps running and writes exact zeros. Stopping the bridge instead doesn't reproduce it: the next take opens with a moment of stale audio. An `EXIT` trap always removes the rule. Then:
+  1. Silence the mic, start a take from Ghostty, and assert `no_sound_shown phase=start device=Desk Mic (A02)` by 3.6 s.
+  2. Restore the mic. Assert `mic_live`.
+  3. Silence it for about 1.5 s mid-take. Assert `phase=mid`, then `sound_returned` with its gap, then Esc offers Undo.
+  4. Run a silent take stopped with Right ⌘. Assert `no_sound`, `had_sound=false`, no Groq request, the notice still there 1.5 s later, and Esc dismissing it.
 
-  Finally it checks the bridge is receiving packets again.
+  Finally it checks the rule is gone and the A02's packets arrive again. It passed all 14 checks on 11 Dec against the installed `837573f`.
+- **Known edge, seen while building the check:** the bridge fades its last audio out for a moment after packets stop, and the first buffer after the mic restarts can carry a few samples left over from the take before. A take started within seconds of the mic dying can therefore count as "had sound". It then shows the mid-take notice at 1.5 s, and Stop transcribes the silence ("No speech detected") instead of ending `no_sound`. The check runs and cancels one short take first to clear this. After the first take on a dead mic, takes are exact zeros, as all of 10 Dec's were.
 - **How it looks:** `--qa-render <dir> 1x` gains the start notice, the mid-take notice with part ticks, the Stop outcome, and a long device name, to see where it cuts off. It's built with the installed app's SDK stamp and judged on 1x pixels, including the ⚠'s alignment with the text.
 - **Then** a signed `make install`, and his own takes.
