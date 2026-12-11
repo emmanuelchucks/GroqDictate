@@ -12,6 +12,8 @@ struct SetupConfigurationState: Equatable {
     let selectedMicrophoneID: String?
     var spellingFixes: String = ""
     var audioRetention: AudioRetentionPolicy = .defaultPolicy
+    var transcriptionEngine: TranscriptionEngine = .groq
+    var existingGeminiAPIKey: String = ""
 }
 
 struct SetupSaveRequest: Equatable {
@@ -19,10 +21,13 @@ struct SetupSaveRequest: Equatable {
     let selectedMicrophoneID: String?
     var spellingFixes: String = ""
     var audioRetention: AudioRetentionPolicy = .defaultPolicy
+    var transcriptionEngine: TranscriptionEngine = .groq
+    var geminiAPIKey: String = ""
 }
 
 enum SetupSaveError: Error, Equatable {
     case emptyAPIKey
+    case emptyGeminiAPIKey
     case invalidAPIKey
     case keychainFailure(String)
 }
@@ -37,6 +42,10 @@ final class SetupConfigurationController {
     private let saveSpellingFixes: (String) -> Void
     private let loadAudioRetention: () -> AudioRetentionPolicy
     private let saveAudioRetention: (AudioRetentionPolicy) -> Void
+    private let loadTranscriptionEngine: () -> TranscriptionEngine
+    private let saveTranscriptionEngine: (TranscriptionEngine) -> Void
+    private let loadGeminiAPIKey: () -> String?
+    private let saveGeminiAPIKey: (String) throws -> Void
 
     convenience init() {
         self.init(
@@ -52,7 +61,11 @@ final class SetupConfigurationController {
             loadSpellingFixes: Config.loadSpellingFixes,
             saveSpellingFixes: Config.saveSpellingFixes,
             loadAudioRetention: Config.loadAudioRetention,
-            saveAudioRetention: Config.saveAudioRetention
+            saveAudioRetention: Config.saveAudioRetention,
+            loadTranscriptionEngine: Config.loadTranscriptionEngine,
+            saveTranscriptionEngine: Config.saveTranscriptionEngine,
+            loadGeminiAPIKey: Config.loadGeminiAPIKey,
+            saveGeminiAPIKey: Config.saveGeminiAPIKey
         )
     }
 
@@ -65,7 +78,11 @@ final class SetupConfigurationController {
         loadSpellingFixes: @escaping () -> String = { "" },
         saveSpellingFixes: @escaping (String) -> Void = { _ in },
         loadAudioRetention: @escaping () -> AudioRetentionPolicy = { .defaultPolicy },
-        saveAudioRetention: @escaping (AudioRetentionPolicy) -> Void = { _ in }
+        saveAudioRetention: @escaping (AudioRetentionPolicy) -> Void = { _ in },
+        loadTranscriptionEngine: @escaping () -> TranscriptionEngine = { .groq },
+        saveTranscriptionEngine: @escaping (TranscriptionEngine) -> Void = { _ in },
+        loadGeminiAPIKey: @escaping () -> String? = { nil },
+        saveGeminiAPIKey: @escaping (String) throws -> Void = { _ in }
     ) {
         self.loadAPIKey = loadAPIKey
         self.loadSelectedMicrophoneID = loadSelectedMicrophoneID
@@ -76,6 +93,10 @@ final class SetupConfigurationController {
         self.saveSpellingFixes = saveSpellingFixes
         self.loadAudioRetention = loadAudioRetention
         self.saveAudioRetention = saveAudioRetention
+        self.loadTranscriptionEngine = loadTranscriptionEngine
+        self.saveTranscriptionEngine = saveTranscriptionEngine
+        self.loadGeminiAPIKey = loadGeminiAPIKey
+        self.saveGeminiAPIKey = saveGeminiAPIKey
     }
 
     func makeState() -> SetupConfigurationState {
@@ -90,7 +111,9 @@ final class SetupConfigurationController {
             microphoneOptions: microphoneOptions,
             selectedMicrophoneID: selectedMicrophoneID,
             spellingFixes: loadSpellingFixes(),
-            audioRetention: loadAudioRetention()
+            audioRetention: loadAudioRetention(),
+            transcriptionEngine: loadTranscriptionEngine(),
+            existingGeminiAPIKey: loadGeminiAPIKey() ?? ""
         )
     }
 
@@ -103,6 +126,11 @@ final class SetupConfigurationController {
         guard key.hasPrefix("gsk_") else {
             AppLog.metric("setup_validation", category: .app, level: .event, values: ["result": "invalid_prefix", "stage": "local"])
             return .failure(.invalidAPIKey)
+        }
+
+        let geminiKey = request.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if request.transcriptionEngine == .gemini, geminiKey.isEmpty {
+            return .failure(.emptyGeminiAPIKey)
         }
 
         let state = makeState()
@@ -122,7 +150,16 @@ final class SetupConfigurationController {
             }
         }
 
+        if !geminiKey.isEmpty, geminiKey != state.existingGeminiAPIKey {
+            do {
+                try saveGeminiAPIKey(geminiKey)
+            } catch {
+                return .failure(.keychainFailure(error.localizedDescription))
+            }
+        }
+
         savePreferences(selectedMicrophoneID)
+        saveTranscriptionEngine(request.transcriptionEngine)
         saveSpellingFixes(spellingFixes)
         saveAudioRetention(request.audioRetention)
         AppLog.metric(

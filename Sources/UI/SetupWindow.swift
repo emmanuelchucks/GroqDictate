@@ -138,6 +138,8 @@ final class SetupFormModel: ObservableObject {
     @Published var microphoneID: String
     @Published var retention: AudioRetentionPolicy
     @Published var spellingFixes: String
+    @Published var engine: TranscriptionEngine
+    @Published var geminiAPIKey: String
     @Published var level: Double = 0
     @Published var isTestingMic = false
     @Published var canTestMic = false
@@ -154,6 +156,8 @@ final class SetupFormModel: ObservableObject {
         microphoneID = initial.selectedMicrophoneID ?? Self.systemDefaultMicrophone
         retention = initial.audioRetention
         spellingFixes = initial.spellingFixes
+        engine = initial.transcriptionEngine
+        geminiAPIKey = initial.existingGeminiAPIKey
     }
 
     var selectedMicrophoneUID: String? {
@@ -166,6 +170,8 @@ final class SetupFormModel: ObservableObject {
         return key != initial.existingAPIKey
             || selectedMicrophoneUID != initial.selectedMicrophoneID
             || retention != initial.audioRetention
+            || engine != initial.transcriptionEngine
+            || geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines) != initial.existingGeminiAPIKey
             || spellingFixes.trimmingCharacters(in: .whitespacesAndNewlines)
                 != initial.spellingFixes.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -175,7 +181,9 @@ final class SetupFormModel: ObservableObject {
             apiKey: apiKey,
             selectedMicrophoneID: selectedMicrophoneUID,
             spellingFixes: spellingFixes,
-            audioRetention: retention
+            audioRetention: retention,
+            transcriptionEngine: engine,
+            geminiAPIKey: geminiAPIKey
         )
     }
 }
@@ -208,6 +216,15 @@ private struct SetupForm: View {
                     SecureField(text: $model.apiKey, prompt: Text(AppStrings.Setup.keyPrompt)) {
                         Text(AppStrings.Setup.apiKeyLabel)
                         Text(AppStrings.Setup.keyHint)
+                    }
+                    Picker(AppStrings.Setup.engineLabel, selection: $model.engine) {
+                        ForEach(TranscriptionEngine.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    if model.engine == .gemini {
+                        SecureField(text: $model.geminiAPIKey, prompt: Text(AppStrings.Setup.geminiKeyPrompt)) {
+                            Text(AppStrings.Setup.geminiKeyLabel)
+                            Text(AppStrings.Setup.keyHint)
+                        }
                     }
                 }
 
@@ -571,6 +588,8 @@ final class SetupWindow: NSWindow, NSWindowDelegate {
             form.saveError = AppStrings.Setup.keyEmpty
         case .failure(.invalidAPIKey):
             form.saveError = AppStrings.Setup.keyInvalid
+        case .failure(.emptyGeminiAPIKey):
+            form.saveError = AppStrings.Setup.geminiKeyEmpty
         case .failure(.keychainFailure(let message)):
             form.saveError = AppStrings.Setup.keychainError(message)
         }

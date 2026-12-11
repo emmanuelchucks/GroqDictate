@@ -32,7 +32,7 @@ The iPhone app shares the macOS waveform icon, Ember two-signal palette, and the
 1. Press **Right ⌘** to start recording.
 2. Speak.
 3. Press **Right ⌘** again to stop.
-4. Transcribe with Groq Whisper.
+4. Transcribe with Groq Whisper, or Gemini when Settings › Transcription says so (`docs/gemini.md`).
 5. Put the transcript where the user was working.
 6. Leave the transcript in the clipboard for reuse and clipboard history.
 

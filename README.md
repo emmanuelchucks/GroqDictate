@@ -40,6 +40,7 @@ Wireless Bluetooth microphones can take a moment to wake on macOS. If the panel 
 - Calls and alarms finalize the current segment before the app attempts to resume.
 - Phantom phrases Whisper writes over silence ("Thank you.", "Thank you for watching.") are removed when no one was speaking; the original text stays available.
 - Optional spelling fixes correct names Whisper keeps mishearing.
+- On the Mac, Settings › Transcription can send recordings to Google's Gemini Transcribe instead (a Gemini API key from aistudio.google.com), with Groq as the fallback; the names in the spelling fixes become its vocabulary.
 - An accepted call can create a recording gap because iOS gives the call control of the microphone; audio captured before it remains safe.
 
 ### iPhone keyboard

@@ -64,6 +64,18 @@ public enum SpeechCheck {
         }.value
     }
 
+    /// Seconds of voice in the whole file; nil when the audio or the model
+    /// can't be read.
+    public static func voicedSeconds(in fileURL: URL) async -> Double? {
+        let check = Task.detached(priority: .userInitiated) { () -> Double? in
+            guard let file = try? AVAudioFile(forReading: fileURL) else { return nil }
+            let duration = Double(file.length) / file.processingFormat.sampleRate
+            guard let windows = await windows(in: file, from: 0, to: duration) else { return nil }
+            return voicedSeconds(in: 0...duration, windows: windows)
+        }
+        return await withTaskCancellationHandler { await check.value } onCancel: { check.cancel() }
+    }
+
     /// Runs Silero over part of a file in 256 ms windows. Window times are
     /// seconds into the file.
     public static func windows(in file: AVAudioFile, from start: Double, to end: Double) async -> [SpeechWindow]? {
@@ -74,6 +86,7 @@ public enum SpeechCheck {
         var windows: [SpeechWindow] = []
         var offset = 0
         while offset < samples.count {
+            if Task.isCancelled { return nil }
             let chunk = samples[offset..<min(offset + Silero.chunkSize, samples.count)]
             guard let probability = await detector.probability(of: chunk) else { return nil }
             let windowStart = start + Double(offset) / Silero.sampleRate

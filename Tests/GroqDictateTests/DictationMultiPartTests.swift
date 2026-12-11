@@ -68,6 +68,80 @@ final class DictationMultiPartTests: XCTestCase {
     }
 
     @MainActor
+    func testGeminiEngine_sendsEachPartToGeminiWithTheFixesNamesAndFixesItsText() async throws {
+        let part0URL = try makeDummyFile("part-00.wav")
+        let part1URL = try makeDummyFile("part-01.wav")
+        let geminiCalls = RecordedCalls()
+        var pastedText: String?
+        let pastedExp = expectation(description: "pasted")
+
+        let coordinator = makeCoordinator(
+            transcribeAudio: { _, _, _ in
+                XCTFail("Groq is the fallback only")
+                return GroqTranscript(text: "", segments: [], duration: 0)
+            },
+            transcribeWithGemini: { url, key, vocabulary in
+                await geminiCalls.record(file: url.lastPathComponent, prompt: key + " " + vocabulary.joined(separator: ","))
+                return url.lastPathComponent == "part-00.wav" ? "About grog and" : "the Mac."
+            },
+            loadConfig: { Config(apiKey: "gsk_test", micUID: nil, geminiAPIKey: "gemini-key") },
+            loadSpellingFixes: { "Groq: grog\nMac" },
+            writeClipboard: { text in
+                pastedText = text
+                pastedExp.fulfill()
+                return true
+            }
+        )
+
+        coordinator.beginSimulatedRecordingForTesting()
+        coordinator.receiveRolledPartForTesting(.init(index: 0, fileURL: part0URL))
+        try await waitUntil { await geminiCalls.count() == 1 }
+        coordinator.finishSimulatedRecordingForTesting(finalPart: .init(index: 1, fileURL: part1URL))
+        await fulfillment(of: [pastedExp], timeout: 3.0)
+
+        let recorded = await geminiCalls.snapshot()
+        XCTAssertEqual(recorded.map(\.file), ["part-00.wav", "part-01.wav"])
+        XCTAssertEqual(recorded.map(\.prompt), ["gemini-key Groq,Mac", "gemini-key Groq,Mac"])
+        XCTAssertEqual(pastedText, "About Groq and the Mac.")
+    }
+
+    @MainActor
+    func testGeminiEngine_aFailedPartFallsBackToGroqWithTheEarlierPartAsPrompt() async throws {
+        let part0URL = try makeDummyFile("part-00.wav")
+        let part1URL = try makeDummyFile("part-01.wav")
+        let groqCalls = RecordedCalls()
+        var pastedText: String?
+        let pastedExp = expectation(description: "pasted")
+
+        let coordinator = makeCoordinator(
+            transcribeAudio: { url, _, prompt in
+                await groqCalls.record(file: url.lastPathComponent, prompt: prompt)
+                return GroqTranscript(text: "Groq heard this.", segments: [], duration: 30)
+            },
+            transcribeWithGemini: { url, _, _ in
+                guard url.lastPathComponent == "part-00.wav" else { throw GroqError.serverUnavailable }
+                return "Gemini heard that."
+            },
+            loadConfig: { Config(apiKey: "gsk_test", micUID: nil, geminiAPIKey: "gemini-key") },
+            writeClipboard: { text in
+                pastedText = text
+                pastedExp.fulfill()
+                return true
+            }
+        )
+
+        coordinator.beginSimulatedRecordingForTesting()
+        coordinator.receiveRolledPartForTesting(.init(index: 0, fileURL: part0URL))
+        coordinator.finishSimulatedRecordingForTesting(finalPart: .init(index: 1, fileURL: part1URL))
+        await fulfillment(of: [pastedExp], timeout: 3.0)
+
+        let recorded = await groqCalls.snapshot()
+        XCTAssertEqual(recorded.map(\.file), ["part-01.wav"])
+        XCTAssertEqual(recorded.first?.prompt, "Gemini heard that.")
+        XCTAssertEqual(pastedText, "Gemini heard that. Groq heard this.")
+    }
+
+    @MainActor
     func testMultiPart_retrySkipsAlreadyCompletedPartsAndOnlyReuploadsFailedPart() async throws {
         let part0URL = try makeDummyFile("part-00.wav")
         let part1URL = try makeDummyFile("part-01.wav")
@@ -512,6 +586,10 @@ final class DictationMultiPartTests: XCTestCase {
 
     private func makeCoordinator(
         transcribeAudio: @escaping DictationWorkflowCoordinator.TranscribeAudio,
+        transcribeWithGemini: @escaping DictationWorkflowCoordinator.TranscribeWithGemini = { _, _, _ in
+            XCTFail("Gemini is used only when it is the chosen engine")
+            return ""
+        },
         loadConfig: @escaping () -> Config? = {
             Config(apiKey: "gsk_test", micUID: nil)
         },
@@ -528,6 +606,7 @@ final class DictationMultiPartTests: XCTestCase {
             recorder: AudioRecorder(),
             focusTracker: FocusTracker(),
             transcribeAudio: transcribeAudio,
+            transcribeWithGemini: transcribeWithGemini,
             loadConfig: loadConfig,
             loadSpellingFixes: loadSpellingFixes,
             writeClipboard: writeClipboard,

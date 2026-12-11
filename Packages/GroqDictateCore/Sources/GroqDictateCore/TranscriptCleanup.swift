@@ -279,19 +279,23 @@ public enum TranscriptCleanup {
     }
 }
 
-/// The user's spelling fixes, one line per name: `Right: wrong, wrong`.
-/// Each wrong form is replaced as a whole word or phrase, ignoring case.
+/// The user's spelling fixes, one line per name: `Right: wrong, wrong`, or a
+/// name alone. Each wrong form is replaced as a whole word or phrase, ignoring
+/// case. Every name, with or without wrong forms, is Gemini's vocabulary.
 public struct SpellingFixes {
     public static let maximumCharacters = 2000
 
     public private(set) var fixes: [String: String] = [:]
+    public private(set) var names: [String] = []
     private var pattern: NSRegularExpression?
 
     public init(_ setting: String) {
         for line in setting.split(whereSeparator: \.isNewline) {
-            guard let colon = line.firstIndex(of: ":") else { continue }
+            let colon = line.firstIndex(of: ":") ?? line.endIndex
             let right = line[..<colon].trimmingCharacters(in: .whitespaces)
             guard !right.isEmpty else { continue }
+            if !names.contains(right) { names.append(right) }
+            guard colon < line.endIndex else { continue }
             for wrong in line[line.index(after: colon)...].split(separator: ",") {
                 let key = Self.key(String(wrong))
                 if !key.isEmpty { fixes[key] = right }

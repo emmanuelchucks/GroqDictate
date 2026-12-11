@@ -54,6 +54,33 @@ public enum AudioClip {
 public enum UploadAudio {
     public static let bitRate = 32_000
 
+    /// Every surface uploads 32 kbps AAC in an M4A: an ADTS take
+    /// is rewrapped without re-encoding, an M4A goes as it is, and anything else
+    /// is encoded. If encoding fails, the original goes up instead.
+    static func prepared(_ fileURL: URL) async throws -> URL {
+        let output = FileManager.default.temporaryDirectory
+            .appendingPathComponent("groqdictate-upload-\(UUID().uuidString).m4a")
+        switch fileURL.pathExtension.lowercased() {
+        case "m4a", "mp4":
+            return fileURL
+        case "aac":
+            do {
+                try await AudioClip.rewrapToM4A(from: fileURL, to: output)
+                return output
+            } catch {
+                throw GroqError.unreadableAudio
+            }
+        default:
+            do {
+                try encode(fileURL, to: output)
+                return output
+            } catch {
+                try? FileManager.default.removeItem(at: output)
+                return fileURL
+            }
+        }
+    }
+
     public static func encode(_ source: URL, to destination: URL) throws {
         try? FileManager.default.removeItem(at: destination)
         do {

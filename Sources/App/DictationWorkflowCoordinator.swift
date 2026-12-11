@@ -5,6 +5,7 @@ import GroqDictateCore
 
 final class DictationWorkflowCoordinator {
     typealias TranscribeAudio = @Sendable (URL, Config, String) async throws -> GroqTranscript
+    typealias TranscribeWithGemini = @Sendable (_ fileURL: URL, _ apiKey: String, _ vocabulary: [String]) async throws -> String
 
     struct SessionPart: Equatable {
         let index: Int
@@ -109,6 +110,7 @@ final class DictationWorkflowCoordinator {
     private let recorder: AudioRecorder
     private let focusTracker: FocusTracker
     private let transcribeAudio: TranscribeAudio
+    private let transcribeWithGemini: TranscribeWithGemini
     private let permissionService: PermissionService
     private let loadConfig: () -> Config?
     private let loadSpellingFixes: () -> String
@@ -148,6 +150,9 @@ final class DictationWorkflowCoordinator {
         recorder: AudioRecorder,
         focusTracker: FocusTracker,
         transcribeAudio: @escaping TranscribeAudio = DictationWorkflowCoordinator.makeDefaultTranscriber(),
+        transcribeWithGemini: @escaping TranscribeWithGemini = { url, key, vocabulary in
+            try await GeminiClient().transcribe(fileURL: url, apiKey: key, vocabulary: vocabulary)
+        },
         permissionService: PermissionService = .shared,
         loadConfig: @escaping () -> Config?,
         loadSpellingFixes: @escaping () -> String = Config.loadSpellingFixes,
@@ -164,6 +169,7 @@ final class DictationWorkflowCoordinator {
         self.recorder = recorder
         self.focusTracker = focusTracker
         self.transcribeAudio = transcribeAudio
+        self.transcribeWithGemini = transcribeWithGemini
         self.permissionService = permissionService
         self.loadConfig = loadConfig
         self.loadSpellingFixes = loadSpellingFixes
@@ -552,6 +558,7 @@ final class DictationWorkflowCoordinator {
     @MainActor
     private func runTranscriptionLoop(workflowID: String?) async {
         let transcribeAudio = self.transcribeAudio
+        let transcribeWithGemini = self.transcribeWithGemini
 
         while !Task.isCancelled {
             guard currentWorkflowID == workflowID, (state == .recording || state == .processing) else {
@@ -579,18 +586,35 @@ final class DictationWorkflowCoordinator {
                 .compactMap(\.cleanedText)
                 .first { !$0.isEmpty }
             let prompt = TranscriptionPrompt.make(previousText: previousText)
+            let gemini: PartTranscription.TranscribeWithGemini? = config.geminiAPIKey.map { key in
+                let vocabulary = SpellingFixes(loadSpellingFixes()).names
+                return { url in try await transcribeWithGemini(url, key, vocabulary) }
+            }
+            let model = gemini == nil ? GroqClient.model : GeminiClient.model
 
             AppLog.audit(
-                "transcription started model=\(GroqClient.model) part=\(part.index)",
+                "transcription started model=\(model) part=\(part.index)",
                 category: .network,
-                metadata: workflowMetadata(["model": GroqClient.model, "part_index": String(part.index)], includeTargetApp: true)
+                metadata: workflowMetadata(["model": model, "part_index": String(part.index)], includeTargetApp: true)
             )
 
             do {
+                let partIndex = part.index
                 let (transcript, cleaned) = try await PartTranscription.run(
                     part.audioURL,
                     prompt: prompt,
-                    transcribe: { url, prompt in try await transcribeAudio(url, config, prompt) }
+                    gemini: gemini,
+                    transcribe: { url, prompt in try await transcribeAudio(url, config, prompt) },
+                    onGemini: { report in
+                        var values = [
+                            "elapsed_ms": String(Int(report.elapsedSeconds * 1000)),
+                            "outcome": report.outcome.diagnosticCode,
+                            "part_index": String(partIndex)
+                        ]
+                        if let words = report.words { values["words"] = String(words) }
+                        if let voiced = report.voicedSeconds { values["voiced_s"] = String(format: "%.1f", voiced) }
+                        AppLog.metric("gemini_part", category: .network, level: .event, values: values)
+                    }
                 )
                 guard !Task.isCancelled,
                       currentWorkflowID == workflowID,

@@ -111,7 +111,7 @@ public struct GroqClient: Sendable {
         makeTaskDelegate: TaskDelegateFactory? = nil
     ) async throws -> GroqTranscript {
         try Task.checkCancellation()
-        let uploadURL = try await Self.uploadableFile(for: fileURL)
+        let uploadURL = try await UploadAudio.prepared(fileURL)
         defer { if uploadURL != fileURL { try? FileManager.default.removeItem(at: uploadURL) } }
 
         let size = (try? uploadURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -441,33 +441,6 @@ public struct GroqClient: Sendable {
 
     private static func backoff(attempt: Int) -> TimeInterval {
         attempt == 1 ? 1.0 : 3.0
-    }
-
-    /// Every surface uploads 32 kbps AAC in an M4A (`UploadAudio`): an ADTS take
-    /// is rewrapped without re-encoding, an M4A goes as it is, and anything else
-    /// is encoded. If encoding fails, the original goes up instead.
-    private static func uploadableFile(for fileURL: URL) async throws -> URL {
-        let output = FileManager.default.temporaryDirectory
-            .appendingPathComponent("groqdictate-upload-\(UUID().uuidString).m4a")
-        switch fileURL.pathExtension.lowercased() {
-        case "m4a", "mp4":
-            return fileURL
-        case "aac":
-            do {
-                try await AudioClip.rewrapToM4A(from: fileURL, to: output)
-                return output
-            } catch {
-                throw GroqError.unreadableAudio
-            }
-        default:
-            do {
-                try UploadAudio.encode(fileURL, to: output)
-                return output
-            } catch {
-                try? FileManager.default.removeItem(at: output)
-                return fileURL
-            }
-        }
     }
 }
 

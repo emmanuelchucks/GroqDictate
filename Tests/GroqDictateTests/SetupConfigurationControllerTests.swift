@@ -122,6 +122,38 @@ final class SetupConfigurationControllerTests: XCTestCase {
         XCTAssertEqual(savedSpellingFixes, "Groq: grog")
     }
 
+    func testSave_geminiNeedsItsKeyAndSavesTheEngineAndKey() {
+        var savedEngine: TranscriptionEngine?
+        var savedGeminiKeys: [String] = []
+
+        let controller = makeController(
+            loadAPIKey: { "gsk_existing" },
+            saveTranscriptionEngine: { savedEngine = $0 },
+            loadGeminiAPIKey: { "old-gemini" },
+            saveGeminiAPIKey: { savedGeminiKeys.append($0) }
+        )
+
+        assertResult(
+            controller.save(.init(apiKey: "gsk_existing", selectedMicrophoneID: nil, transcriptionEngine: .gemini, geminiAPIKey: "  ")),
+            equals: .failure(.emptyGeminiAPIKey)
+        )
+        XCTAssertNil(savedEngine)
+
+        assertResult(
+            controller.save(.init(apiKey: "gsk_existing", selectedMicrophoneID: nil, transcriptionEngine: .gemini, geminiAPIKey: "old-gemini")),
+            equals: .success(())
+        )
+        XCTAssertEqual(savedEngine, .gemini)
+        XCTAssertEqual(savedGeminiKeys, [], "an unchanged key isn't rewritten")
+
+        assertResult(
+            controller.save(.init(apiKey: "gsk_existing", selectedMicrophoneID: nil, transcriptionEngine: .groq, geminiAPIKey: " new-gemini ")),
+            equals: .success(())
+        )
+        XCTAssertEqual(savedEngine, .groq)
+        XCTAssertEqual(savedGeminiKeys, ["new-gemini"])
+    }
+
     private func assertResult(
         _ received: Result<Void, SetupSaveError>,
         equals expected: Result<Void, SetupSaveError>,
@@ -145,7 +177,10 @@ final class SetupConfigurationControllerTests: XCTestCase {
         saveAPIKey: @escaping (String) throws -> Void = { _ in },
         savePreferences: @escaping (String?) -> Void = { _ in },
         loadSpellingFixes: @escaping () -> String = { "" },
-        saveSpellingFixes: @escaping (String) -> Void = { _ in }
+        saveSpellingFixes: @escaping (String) -> Void = { _ in },
+        saveTranscriptionEngine: @escaping (TranscriptionEngine) -> Void = { _ in },
+        loadGeminiAPIKey: @escaping () -> String? = { nil },
+        saveGeminiAPIKey: @escaping (String) throws -> Void = { _ in }
     ) -> SetupConfigurationController {
         SetupConfigurationController(
             loadAPIKey: loadAPIKey,
@@ -154,7 +189,10 @@ final class SetupConfigurationControllerTests: XCTestCase {
             saveAPIKey: saveAPIKey,
             savePreferences: savePreferences,
             loadSpellingFixes: loadSpellingFixes,
-            saveSpellingFixes: saveSpellingFixes
+            saveSpellingFixes: saveSpellingFixes,
+            saveTranscriptionEngine: saveTranscriptionEngine,
+            loadGeminiAPIKey: loadGeminiAPIKey,
+            saveGeminiAPIKey: saveGeminiAPIKey
         )
     }
 }
