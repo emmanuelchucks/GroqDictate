@@ -275,10 +275,9 @@ final class WaveformView: NSView {
     private var micNameReadAt: TimeInterval?
 
     private let timerLabel = NSTextField(labelWithString: "0:00")
-    private let partTickIcon = NSImageView()
-    private let partTickCountLabel = NSTextField(labelWithString: "")
+    /// A tick per finished part, with their count from the second.
+    private let partTickLabel = NSTextField(labelWithString: "")
     private let barsView = WaveformBarsView()
-    private let statusIconView = NSImageView()
     private let statusLabel = NSTextField(labelWithString: "")
     private let subStatusLabel = NSTextField(labelWithString: "")
     private let hintLabel = NSTextField(labelWithString: "")
@@ -543,20 +542,9 @@ final class WaveformView: NSView {
         timerLabel.textColor = EmberHUDPalette.ink
         timerLabel.lineBreakMode = .byClipping
 
-        if let checkImg = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil) {
-            let config = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .bold)
-            partTickIcon.image = checkImg.withSymbolConfiguration(config)
-        }
-        partTickIcon.contentTintColor = EmberHUDPalette.inkSecondary
-        partTickIcon.imageScaling = .scaleNone
+        partTickLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        partTickLabel.lineBreakMode = .byClipping
 
-        partTickCountLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-        partTickCountLabel.textColor = EmberHUDPalette.inkSecondary
-
-        statusIconView.imageScaling = .scaleNone
-
-        statusLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
-        statusLabel.textColor = EmberHUDPalette.inkSecondary
         statusLabel.lineBreakMode = .byTruncatingTail
 
         subStatusLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
@@ -573,10 +561,8 @@ final class WaveformView: NSView {
 
         for view: NSView in [
             timerLabel,
-            partTickIcon,
-            partTickCountLabel,
+            partTickLabel,
             barsView,
-            statusIconView,
             statusLabel,
             subStatusLabel,
             hintLabel,
@@ -586,20 +572,81 @@ final class WaveformView: NSView {
         }
     }
 
+    private enum StatusSymbol {
+        case done
+        case warning
+
+        var name: String {
+            switch self {
+            case .done: "checkmark"
+            case .warning: "exclamationmark.triangle.fill"
+            }
+        }
+
+        var tint: NSColor {
+            switch self {
+            case .done: EmberHUDPalette.ink
+            case .warning: EmberHUDPalette.need
+            }
+        }
+
+        /// The warning's "!" takes the panel's colour, so it reads as cut out of the triangle.
+        func palette(_ tint: NSColor) -> [NSColor] {
+            switch self {
+            case .done: [tint]
+            case .warning: [EmberHUDPalette.background.withAlphaComponent(1), tint]
+            }
+        }
+    }
+
+    private static let statusFont = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+    private static let errorFont = NSFont.systemFont(ofSize: 16, weight: .semibold)
+
+    /// The symbol goes inside the text so the text system centres it on the capitals,
+    /// using the alignment rect SF Symbols carry; a separate image view can't share the text's baseline.
+    private static func text(
+        _ string: String,
+        symbol: StatusSymbol? = nil,
+        font: NSFont,
+        color: NSColor,
+        symbolColor: NSColor? = nil
+    ) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]
+        let result = NSMutableAttributedString()
+        if let symbol,
+           let image = NSImage(systemSymbolName: symbol.name, accessibilityDescription: nil)?.withSymbolConfiguration(
+               NSImage.SymbolConfiguration(pointSize: font.pointSize, weight: .semibold)
+                   .applying(NSImage.SymbolConfiguration(paletteColors: symbol.palette(symbolColor ?? symbol.tint)))
+           ) {
+            let attachment = NSTextAttachment()
+            attachment.image = image
+            result.append(NSAttributedString(attachment: attachment))
+            result.addAttributes(attributes, range: NSRange(location: 0, length: result.length))
+            if !string.isEmpty {
+                result.append(NSAttributedString(string: "\u{2002}", attributes: attributes))
+            }
+        }
+        result.append(NSAttributedString(string: string, attributes: attributes))
+        return result
+    }
+
+    private func setStatus(_ string: String, symbol: StatusSymbol? = nil, font: NSFont = WaveformView.statusFont, color: NSColor = EmberHUDPalette.inkSecondary) {
+        statusLabel.font = font
+        statusLabel.attributedStringValue = Self.text(string, symbol: symbol, font: font, color: color)
+    }
+
     private func applyDisplayState() {
         timerLabel.isHidden = true
-        partTickIcon.isHidden = true
-        partTickCountLabel.isHidden = true
+        partTickLabel.isHidden = true
         barsView.isHidden = true
-        statusIconView.isHidden = true
         statusLabel.isHidden = true
         subStatusLabel.isHidden = true
         hintLabel.isHidden = true
         actionButton.isHidden = true
 
         timerLabel.textColor = EmberHUDPalette.ink
-        statusLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
-        statusLabel.textColor = EmberHUDPalette.inkSecondary
 
         switch displayState {
         case .idle:
@@ -614,11 +661,14 @@ final class WaveformView: NSView {
                     recordingStartedAt.map { max(0, ProcessInfo.processInfo.systemUptime - $0) } ?? capturedDurationSeconds
                 )
                 if completedPartCount > 0 {
-                    partTickIcon.isHidden = false
-                    if completedPartCount > 1 {
-                        partTickCountLabel.isHidden = false
-                        partTickCountLabel.stringValue = "\(completedPartCount)"
-                    }
+                    partTickLabel.isHidden = false
+                    partTickLabel.attributedStringValue = Self.text(
+                        completedPartCount > 1 ? "\(completedPartCount)" : "",
+                        symbol: .done,
+                        font: partTickLabel.font ?? Self.statusFont,
+                        color: EmberHUDPalette.inkSecondary,
+                        symbolColor: EmberHUDPalette.inkSecondary
+                    )
                 }
             } else {
                 timerLabel.textColor = EmberHUDPalette.inkTertiary
@@ -628,16 +678,13 @@ final class WaveformView: NSView {
             case .starting(let captionShown):
                 // Shown only if the mic is slow to open (`StartingCue`), so a quick start doesn't flicker.
                 statusLabel.isHidden = !captionShown
-                statusLabel.stringValue = SharedStrings.starting
+                setStatus(SharedStrings.starting)
             case .live:
                 statusLabel.isHidden = false
-                statusLabel.stringValue = AppStrings.Panel.recording
+                setStatus(AppStrings.Panel.recording)
             case .noSound:
-                statusIconView.isHidden = false
-                configureStatusIcon(symbolName: "exclamationmark.triangle.fill", pointSize: 12, weight: .semibold, tint: EmberHUDPalette.need)
                 statusLabel.isHidden = false
-                statusLabel.textColor = EmberHUDPalette.ink
-                statusLabel.stringValue = SharedStrings.noSound(from: micName)
+                setStatus(SharedStrings.noSound(from: micName), symbol: .warning, color: EmberHUDPalette.ink)
             }
 
         case .processing:
@@ -645,33 +692,29 @@ final class WaveformView: NSView {
             timerLabel.stringValue = Self.formatDuration(capturedDurationSeconds)
             barsView.isHidden = false
             statusLabel.isHidden = false
-            statusLabel.stringValue = AppStrings.Panel.transcribing
+            setStatus(AppStrings.Panel.transcribing)
             hintLabel.isHidden = false
 
         case .notice(let message, let tone):
             timerLabel.isHidden = false
             timerLabel.stringValue = Self.formatDuration(capturedDurationSeconds)
             barsView.isHidden = false
-            switch tone {
-            case .success:
-                statusIconView.isHidden = false
-                configureStatusIcon(symbolName: "checkmark", pointSize: 11.5, weight: .bold, tint: EmberHUDPalette.ink)
-            case .warning, .attention:
-                statusIconView.isHidden = false
-                configureStatusIcon(symbolName: "exclamationmark.triangle.fill", pointSize: 12, weight: .semibold, tint: EmberHUDPalette.need)
-            case .quiet:
-                break
+            let symbol: StatusSymbol? = switch tone {
+            case .success: .done
+            case .warning, .attention: .warning
+            case .quiet: nil
             }
             hintLabel.isHidden = tone != .attention
             statusLabel.isHidden = false
-            statusLabel.textColor = EmberHUDPalette.ink
-            statusLabel.stringValue = message
+            setStatus(message, symbol: symbol, color: EmberHUDPalette.ink)
 
         case .discarded(let duration):
             statusLabel.isHidden = false
-            statusLabel.font = NSFont.systemFont(ofSize: 15.5, weight: .semibold)
-            statusLabel.textColor = EmberHUDPalette.ink
-            statusLabel.stringValue = AppStrings.Panel.discarded(Self.formatDuration(duration))
+            setStatus(
+                AppStrings.Panel.discarded(Self.formatDuration(duration)),
+                font: NSFont.systemFont(ofSize: 15.5, weight: .semibold),
+                color: EmberHUDPalette.ink
+            )
 
             subStatusLabel.isHidden = false
             subStatusLabel.stringValue = AppStrings.Panel.undoHint
@@ -681,13 +724,8 @@ final class WaveformView: NSView {
             actionButton.toolTip = AppStrings.Panel.undoHint
 
         case .error(let message, let action):
-            statusIconView.isHidden = false
-            configureStatusIcon(symbolName: "exclamationmark.triangle.fill", pointSize: 15, weight: .semibold, tint: EmberHUDPalette.need)
-
             statusLabel.isHidden = false
-            statusLabel.font = NSFont.systemFont(ofSize: 16, weight: .semibold)
-            statusLabel.textColor = EmberHUDPalette.ink
-            statusLabel.stringValue = message
+            setStatus(message, symbol: .warning, font: Self.errorFont, color: EmberHUDPalette.ink)
 
             let buttonTitle: String? = switch action {
             case .retry: AppStrings.Panel.retry
@@ -708,12 +746,16 @@ final class WaveformView: NSView {
         needsLayout = true
     }
 
-    private func configureStatusIcon(symbolName: String, pointSize: CGFloat, weight: NSFont.Weight, tint: NSColor) {
-        if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
-            let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
-            statusIconView.image = image.withSymbolConfiguration(config)
-        }
-        statusIconView.contentTintColor = tint
+    /// Places a one-line label by its text: baseline on `baseline`, in this view's coordinates.
+    private func place(_ label: NSTextField, x: CGFloat, width: CGFloat, baseline: CGFloat) {
+        let height = ceil(label.intrinsicContentSize.height)
+        let belowBaseline = height - label.firstBaselineOffsetFromTop
+        label.frame = NSRect(x: x, y: round(baseline - belowBaseline), width: width, height: height)
+    }
+
+    /// The baseline that centres `label`'s capitals (and digits) on `midY`.
+    private static func baseline(centringCapsOf label: NSTextField, on midY: CGFloat) -> CGFloat {
+        round(midY - (label.font?.capHeight ?? 0) / 2)
     }
 
     override func layout() {
@@ -725,23 +767,23 @@ final class WaveformView: NSView {
 
         switch displayState {
         case .error:
+            // The message's capitals, its symbol and the button's title share one centre line.
+            var midY = h / 2
             var rightEdge = w - rightPad
             if !actionButton.isHidden {
                 let btnW = buttonWidth(for: actionButton.title)
                 let btnH: CGFloat = 31
                 actionButton.frame = NSRect(x: w - 16 - btnW, y: round((h - btnH) / 2), width: btnW, height: btnH)
+                midY = actionButton.frame.midY
                 rightEdge = actionButton.frame.minX - 12
-            } else if !hintLabel.isHidden {
+            }
+            let baseline = Self.baseline(centringCapsOf: statusLabel, on: midY)
+            if !hintLabel.isHidden {
                 let hintW = ceil(measuredWidth(of: hintLabel))
-                hintLabel.frame = NSRect(x: w - rightPad - hintW, y: round((h - 15) / 2), width: hintW, height: 15)
+                place(hintLabel, x: w - rightPad - hintW, width: hintW, baseline: baseline)
                 rightEdge = hintLabel.frame.minX - 10
             }
-
-            let iconSize: CGFloat = 17
-            statusIconView.frame = NSRect(x: leftPad, y: round((h - iconSize) / 2), width: iconSize, height: iconSize)
-            let textX = statusIconView.frame.maxX + 7
-            let textH: CGFloat = 21
-            statusLabel.frame = NSRect(x: textX, y: round((h - textH) / 2) + 0.5, width: max(40, rightEdge - textX), height: textH)
+            place(statusLabel, x: leftPad, width: max(40, rightEdge - leftPad), baseline: baseline)
 
         case .discarded:
             let btnW = buttonWidth(for: actionButton.title)
@@ -757,62 +799,39 @@ final class WaveformView: NSView {
             statusLabel.frame = NSRect(x: leftPad, y: bottomY + subH + gap, width: textW, height: titleH)
 
         case .idle, .recording, .processing, .notice:
-            // Top row: 31pt timer on left (+ optional part-done tick), 40pt hairline wave on right.
+            // Top row: the timer's digits and the part tick centred on the waveform's centre line.
             let topRowY: CGFloat = 33
             let topRowH: CGFloat = 40
+            let waveMidY = topRowY + topRowH / 2
 
             let timerW = max(64, ceil(measuredWidth(of: timerLabel, padding: 2)))
-            let timerH: CGFloat = 36
-            timerLabel.frame = NSRect(
-                x: leftPad,
-                y: topRowY + round((topRowH - timerH) / 2) - 1,
-                width: timerW,
-                height: timerH
-            )
+            place(timerLabel, x: leftPad, width: timerW, baseline: Self.baseline(centringCapsOf: timerLabel, on: waveMidY))
 
             var waveLeft = timerLabel.frame.maxX + 12
-            if !partTickIcon.isHidden {
-                let tickX = timerLabel.frame.maxX + 5
-                let tickSize: CGFloat = 12
-                partTickIcon.frame = NSRect(
-                    x: tickX,
-                    y: topRowY + round((topRowH - tickSize) / 2),
-                    width: tickSize,
-                    height: tickSize
+            if !partTickLabel.isHidden {
+                let tickW = ceil(partTickLabel.attributedStringValue.size().width) + 4
+                place(
+                    partTickLabel,
+                    x: timerLabel.frame.maxX + 3,
+                    width: tickW,
+                    baseline: Self.baseline(centringCapsOf: partTickLabel, on: waveMidY)
                 )
-                waveLeft = partTickIcon.frame.maxX + 10
-                if !partTickCountLabel.isHidden {
-                    let countW = ceil(measuredWidth(of: partTickCountLabel, padding: 2))
-                    partTickCountLabel.frame = NSRect(
-                        x: partTickIcon.frame.maxX + 1,
-                        y: topRowY + round((topRowH - 14) / 2),
-                        width: countW,
-                        height: 14
-                    )
-                    waveLeft = partTickCountLabel.frame.maxX + 10
-                }
+                waveLeft = partTickLabel.frame.maxX + 8
             }
 
             let waveW = max(40, w - rightPad - waveLeft)
             barsView.frame = NSRect(x: waveLeft, y: topRowY, width: waveW, height: topRowH)
 
-            // Bottom row: status icon + label on left, "esc" hint on right.
-            let bottomY: CGFloat = 12
+            // Bottom row: status on the left and the "esc" hint on the right, on one baseline.
+            let baseline: CGFloat = 16
             var rightEdge = w - rightPad
             if !hintLabel.isHidden {
                 let hintW = ceil(measuredWidth(of: hintLabel))
-                hintLabel.frame = NSRect(x: w - rightPad - hintW, y: bottomY, width: hintW, height: 15)
+                place(hintLabel, x: w - rightPad - hintW, width: hintW, baseline: baseline)
                 rightEdge = hintLabel.frame.minX - 10
             }
-
-            var leftX = leftPad
-            if !statusIconView.isHidden {
-                let iconSize: CGFloat = 13
-                statusIconView.frame = NSRect(x: leftX, y: bottomY + 1.5, width: iconSize, height: iconSize)
-                leftX += iconSize + 5
-            }
             if !statusLabel.isHidden {
-                statusLabel.frame = NSRect(x: leftX, y: bottomY, width: max(40, rightEdge - leftX), height: 16)
+                place(statusLabel, x: leftPad, width: max(40, rightEdge - leftPad), baseline: baseline)
             }
         }
     }
