@@ -1,20 +1,6 @@
 import Foundation
 import GroqDictateCore
 
-/// Which service turns a part into text (`docs/gemini.md`). Groq stays the
-/// fallback for Gemini, so its key is needed either way.
-enum TranscriptionEngine: String, CaseIterable, Sendable {
-    case groq
-    case gemini
-
-    var title: String {
-        switch self {
-        case .groq: return AppStrings.Setup.engineGroq
-        case .gemini: return AppStrings.Setup.engineGemini
-        }
-    }
-}
-
 struct Config: Sendable {
     let apiKey: String
     let micUID: String?

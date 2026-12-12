@@ -27,4 +27,8 @@ enum IOSAppStrings {
         static let retryShort = "Retry"
         static let readyTapToCopy = "Tap to copy"
     }
+
+    enum Settings {
+        static let geminiKeyMissing = "Add a Gemini API key, or choose Groq Whisper."
+    }
 }

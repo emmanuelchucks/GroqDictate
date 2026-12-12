@@ -412,9 +412,17 @@ final class KeyboardDictation: ObservableObject {
         let client = client
         let fixes = SpellingFixes(SharedKeychain.store.load(account: SharedKeychain.spellingFixesAccount) ?? "")
         do {
-            let (_, text) = try await PartTranscription.run(take, transcribe: { url, prompt in
-                try await client.transcribe(fileURL: url, apiKey: key, prompt: prompt)
-            })
+            let log = log
+            let (_, text) = try await PartTranscription.run(
+                take,
+                gemini: SharedKeychain.gemini(fixes: fixes),
+                transcribe: { url, prompt in
+                    try await client.transcribe(fileURL: url, apiKey: key, prompt: prompt)
+                },
+                onGemini: { report in
+                    log.notice("gemini \(report.outcome.diagnosticCode, privacy: .public) \(Int(report.elapsedSeconds * 1000))ms")
+                }
+            )
             let fixed = fixes.apply(to: text).trimmingCharacters(in: .whitespacesAndNewlines)
             try Task.checkCancellation()
             deleteTake()

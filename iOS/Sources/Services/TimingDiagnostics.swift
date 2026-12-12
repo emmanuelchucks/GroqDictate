@@ -10,6 +10,8 @@ final class TimingDiagnostics: @unchecked Sendable {
         case interruptionBegan, routeLost, interruptionEnded, recordingResumed, resumeFailed
         case transcriptReady
         case speechChecked
+        /// Gemini's answer for a part and what became of it (`outcome`).
+        case gemini
         case attemptStarted, responseReceived, attemptSucceeded, attemptFailed, retryScheduled, transactionMetrics
     }
     struct Entry: Codable {
@@ -22,6 +24,7 @@ final class TimingDiagnostics: @unchecked Sendable {
         let code: Int?
         let audioSeconds: Double?
         let transaction: UploadMetricsDelegate.Transaction?
+        var outcome: String? = nil
     }
 
     private let queue = DispatchQueue(label: "com.groqdictate.timing", qos: .utility)
@@ -35,10 +38,11 @@ final class TimingDiagnostics: @unchecked Sendable {
 
     func record(_ event: Event, requestID: UUID? = nil, sessionID: UUID? = nil,
                 attempt: Int? = nil, elapsedSeconds: Double? = nil, code: Int? = nil,
-                audioSeconds: Double? = nil, transaction: UploadMetricsDelegate.Transaction? = nil) {
+                audioSeconds: Double? = nil, transaction: UploadMetricsDelegate.Transaction? = nil,
+                outcome: String? = nil) {
         let entry = Entry(timestamp: Date(), event: event, requestID: requestID,
                           sessionID: sessionID, attempt: attempt, elapsedSeconds: elapsedSeconds, code: code,
-                          audioSeconds: audioSeconds, transaction: transaction)
+                          audioSeconds: audioSeconds, transaction: transaction, outcome: outcome)
         queue.async { self.append(entry) }
     }
 

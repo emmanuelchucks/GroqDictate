@@ -43,6 +43,8 @@ final class GroqDictateAppModel: ObservableObject {
     /// shape can stay on screen while it transcribes.
     let levels = RecorderLevels()
     @Published private(set) var apiKey: String
+    @Published private(set) var transcriptionEngine: TranscriptionEngine
+    @Published private(set) var geminiAPIKey: String
     @Published private(set) var spellingFixesText: String
     @Published private(set) var spellingFixes: SpellingFixes
     @Published private(set) var audioRetention: AudioRetentionPolicy
@@ -84,6 +86,8 @@ final class GroqDictateAppModel: ObservableObject {
             fatalError("Could not create recording store: \(error)")
         }
         apiKey = keychain.load(account: SharedKeychain.apiKeyAccount) ?? ""
+        transcriptionEngine = SharedKeychain.engine
+        geminiAPIKey = keychain.load(account: SharedKeychain.geminiKeyAccount) ?? ""
         let fixesText = UserDefaults.standard.string(forKey: Self.spellingFixesDefaultsKey) ?? ""
         spellingFixesText = fixesText
         spellingFixes = SpellingFixes(fixesText)
@@ -169,12 +173,25 @@ final class GroqDictateAppModel: ObservableObject {
     func saveSettings(
         apiKey: String,
         spellingFixes: String,
-        audioRetention: AudioRetentionPolicy? = nil
+        audioRetention: AudioRetentionPolicy? = nil,
+        engine: TranscriptionEngine? = nil,
+        geminiAPIKey: String? = nil
     ) -> String? {
+        let engine = engine ?? transcriptionEngine
+        let geminiKey = (geminiAPIKey ?? self.geminiAPIKey).trimmingCharacters(in: .whitespacesAndNewlines)
+        if engine == .gemini, geminiKey.isEmpty { return IOSAppStrings.Settings.geminiKeyMissing }
         do {
             let normalizedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if normalizedKey != self.apiKey {
                 try keychain.save(normalizedKey, account: SharedKeychain.apiKeyAccount)
+            }
+            if geminiKey != self.geminiAPIKey {
+                try keychain.save(geminiKey, account: SharedKeychain.geminiKeyAccount)
+                self.geminiAPIKey = geminiKey
+            }
+            if engine != transcriptionEngine {
+                try keychain.save(engine.rawValue, account: SharedKeychain.engineAccount)
+                transcriptionEngine = engine
             }
             let fixesText = spellingFixes.trimmingCharacters(in: .whitespacesAndNewlines)
             UserDefaults.standard.set(fixesText, forKey: Self.spellingFixesDefaultsKey)
@@ -733,9 +750,18 @@ final class GroqDictateAppModel: ObservableObject {
                     let (transcript, cleaned) = try await PartTranscription.run(
                         part.url,
                         prompt: prompt,
+                        gemini: SharedKeychain.gemini(fixes: spellingFixes),
                         transcribe: { [client, apiKey] url, prompt in
                             try await Self.transcribeWithTelemetry(
                                 client: client, fileURL: url, apiKey: apiKey, prompt: prompt, sessionID: sessionID
+                            )
+                        },
+                        onGemini: { report in
+                            // code: Gemini's words; audioSeconds: the voice heard under them.
+                            TimingDiagnostics.shared.record(
+                                .gemini, sessionID: sessionID, elapsedSeconds: report.elapsedSeconds,
+                                code: report.words, audioSeconds: report.voicedSeconds,
+                                outcome: report.outcome.diagnosticCode
                             )
                         },
                         onSpeechChecked: { elapsed, voice in

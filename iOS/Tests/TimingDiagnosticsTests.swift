@@ -1,5 +1,6 @@
 import XCTest
 @testable import GroqDictateIOS
+import GroqDictateCore
 
 final class TimingDiagnosticsTests: XCTestCase {
     func testRequestIDValidationRejectsUnstructuredHeaderContent() {
@@ -30,5 +31,19 @@ final class TimingDiagnosticsTests: XCTestCase {
         for file in files {
             XCTAssertLessThanOrEqual(try Data(contentsOf: file).count, 256 * 1024)
         }
+    }
+
+    func testGeminiPartRecordsItsOutcomeAndCountsButNoText() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let logger = TimingDiagnostics(directory: root)
+        logger.record(.gemini, sessionID: UUID(), elapsedSeconds: 1.2, code: 40, audioSeconds: 10.8,
+                      outcome: GeminiOutcome.tooDense.diagnosticCode)
+        logger.flush()
+        let data = try Data(contentsOf: root.appendingPathComponent("timing.jsonl"))
+        let value = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(value.keys), Set(["timestamp", "event", "sessionID", "elapsedSeconds", "code", "audioSeconds", "outcome"]))
+        XCTAssertEqual(value["event"] as? String, "gemini")
+        XCTAssertEqual(value["outcome"] as? String, "too_dense")
     }
 }

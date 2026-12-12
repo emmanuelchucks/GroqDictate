@@ -1,5 +1,6 @@
 import XCTest
 @testable import GroqDictate
+import GroqDictateCore
 
 final class SetupConfigurationControllerTests: XCTestCase {
     func testMakeState_filtersAggregateDevicesAndRestoresSavedSelections() {

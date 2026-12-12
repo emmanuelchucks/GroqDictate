@@ -5,6 +5,8 @@ struct SettingsView: View {
     @ObservedObject var model: GroqDictateAppModel
     @Environment(\.dismiss) private var dismiss
     @State private var draftAPIKey: String
+    @State private var draftEngine: TranscriptionEngine
+    @State private var draftGeminiKey: String
     @State private var draftSpellingFixes: String
     @State private var draftAudioRetention: AudioRetentionPolicy
     @State private var saveError: String?
@@ -12,6 +14,8 @@ struct SettingsView: View {
     init(model: GroqDictateAppModel) {
         self.model = model
         _draftAPIKey = State(initialValue: model.apiKey)
+        _draftEngine = State(initialValue: model.transcriptionEngine)
+        _draftGeminiKey = State(initialValue: model.geminiAPIKey)
         _draftSpellingFixes = State(initialValue: model.spellingFixesText)
         _draftAudioRetention = State(initialValue: model.audioRetention)
     }
@@ -20,14 +24,32 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    Picker("Transcribe with", selection: $draftEngine) {
+                        ForEach(TranscriptionEngine.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    if draftEngine == .gemini {
+                        SecureField("Gemini API key", text: $draftGeminiKey)
+                            .font(.system(.body, design: .monospaced))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                } header: {
+                    Text("Transcription")
+                } footer: {
+                    if draftEngine == .gemini {
+                        Text("Groq Whisper takes over when Gemini fails or its text doesn't fit the voice heard.")
+                    }
+                }
+
+                Section {
                     SecureField("gsk_…", text: $draftAPIKey)
                         .font(.system(.body, design: .monospaced))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 } header: {
-                    Text("API key")
+                    Text("Groq API key")
                 } footer: {
-                    Text("Stored only in this iPhone's Keychain.")
+                    Text("Keys are stored only in this iPhone's Keychain.")
                 }
 
                 Section {
@@ -80,7 +102,9 @@ struct SettingsView: View {
                         saveError = model.saveSettings(
                             apiKey: draftAPIKey,
                             spellingFixes: draftSpellingFixes,
-                            audioRetention: draftAudioRetention
+                            audioRetention: draftAudioRetention,
+                            engine: draftEngine,
+                            geminiAPIKey: draftGeminiKey
                         )
                         if saveError == nil { dismiss() }
                     }
@@ -112,5 +136,7 @@ struct SettingsView: View {
         draftAPIKey.trimmingCharacters(in: .whitespacesAndNewlines) != model.apiKey
             || draftSpellingFixes.trimmingCharacters(in: .whitespacesAndNewlines) != model.spellingFixesText
             || draftAudioRetention != model.audioRetention
+            || draftEngine != model.transcriptionEngine
+            || draftGeminiKey.trimmingCharacters(in: .whitespacesAndNewlines) != model.geminiAPIKey
     }
 }

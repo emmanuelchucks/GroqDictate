@@ -71,8 +71,6 @@ enum AppStrings {
         static let spellingFixesHint = "One per line, e.g. Groq: grog, grok"
         static let keyHint = "Stored in Keychain"
         static let engineLabel = "Transcription"
-        static let engineGroq = "Groq Whisper"
-        static let engineGemini = "Gemini"
         static let geminiKeyLabel = "Gemini API key"
         static let geminiKeyPrompt = "From aistudio.google.com"
         static let geminiKeyEmpty = "Gemini API key cannot be empty."
