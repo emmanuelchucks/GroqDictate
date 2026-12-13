@@ -195,3 +195,10 @@ private final class Prompts: @unchecked Sendable {
     func add(_ prompt: String) { lock.withLock { values.append(prompt) } }
     var all: [String] { lock.withLock { values } }
 }
+
+final class SavedKeyTests: XCTestCase {
+    func testSavedKeyShowsOnlyItsEnds() {
+        XCTAssertEqual(SavedKey.masked("gsk_abcdefghijklmnop1234"), "gsk_…1234")
+        XCTAssertEqual(SavedKey.masked(" short "), "••••")
+    }
+}

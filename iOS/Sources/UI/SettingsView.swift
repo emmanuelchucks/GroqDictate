@@ -10,12 +10,19 @@ struct SettingsView: View {
     @State private var draftSpellingFixes: String
     @State private var draftAudioRetention: AudioRetentionPolicy
     @State private var saveError: String?
+    /// A saved key shows masked with Change; a missing or changing one shows its field.
+    @State private var editingGroqKey: Bool
+    @State private var editingGeminiKey: Bool
+    @FocusState private var focusedKey: KeyField?
+    private enum KeyField { case groq, gemini }
 
     init(model: GroqDictateAppModel) {
         self.model = model
-        _draftAPIKey = State(initialValue: model.apiKey)
+        _draftAPIKey = State(initialValue: "")
         _draftEngine = State(initialValue: model.transcriptionEngine)
-        _draftGeminiKey = State(initialValue: model.geminiAPIKey)
+        _draftGeminiKey = State(initialValue: "")
+        _editingGroqKey = State(initialValue: model.apiKey.isEmpty)
+        _editingGeminiKey = State(initialValue: model.geminiAPIKey.isEmpty)
         _draftSpellingFixes = State(initialValue: model.spellingFixesText)
         _draftAudioRetention = State(initialValue: model.audioRetention)
     }
@@ -28,28 +35,14 @@ struct SettingsView: View {
                         ForEach(TranscriptionEngine.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     if draftEngine == .gemini {
-                        SecureField("Gemini API key", text: $draftGeminiKey)
-                            .font(.system(.body, design: .monospaced))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
+                        keyRow("Gemini API key", note: nil, saved: model.geminiAPIKey, editing: $editingGeminiKey,
+                               text: $draftGeminiKey, prompt: "From aistudio.google.com", field: .gemini)
                     }
+                    keyRow("Groq API key", note: draftEngine == .gemini ? "Used if Gemini fails" : nil,
+                           saved: model.apiKey, editing: $editingGroqKey,
+                           text: $draftAPIKey, prompt: "gsk_…", field: .groq)
                 } header: {
                     Text("Transcription")
-                } footer: {
-                    if draftEngine == .gemini {
-                        Text("Groq Whisper takes over when Gemini fails or its text doesn't fit the voice heard.")
-                    }
-                }
-
-                Section {
-                    SecureField("gsk_…", text: $draftAPIKey)
-                        .font(.system(.body, design: .monospaced))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("Groq API key")
-                } footer: {
-                    Text("Keys are stored only in this iPhone's Keychain.")
                 }
 
                 Section {
@@ -100,11 +93,11 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         saveError = model.saveSettings(
-                            apiKey: draftAPIKey,
+                            apiKey: effective(draftAPIKey, saved: model.apiKey),
                             spellingFixes: draftSpellingFixes,
                             audioRetention: draftAudioRetention,
                             engine: draftEngine,
-                            geminiAPIKey: draftGeminiKey
+                            geminiAPIKey: effective(draftGeminiKey, saved: model.geminiAPIKey)
                         )
                         if saveError == nil { dismiss() }
                     }
@@ -132,11 +125,48 @@ struct SettingsView: View {
         return commit.isEmpty ? number : "\(number) (\(commit))"
     }()
 
+    /// What was typed, else the saved key: a field left empty keeps it.
+    private func effective(_ typed: String, saved: String) -> String {
+        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return typed.isEmpty ? saved : typed
+    }
+
+    /// A saved key as its two ends and Change; a missing key, or one being
+    /// changed, as an empty field.
+    @ViewBuilder
+    private func keyRow(
+        _ label: String, note: String?, saved: String, editing: Binding<Bool>,
+        text: Binding<String>, prompt: String, field: KeyField
+    ) -> some View {
+        LabeledContent {
+            if editing.wrappedValue {
+                SecureField(prompt, text: text)
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($focusedKey, equals: field)
+            } else {
+                HStack(spacing: 12) {
+                    Text(SavedKey.masked(saved))
+                        .foregroundStyle(.secondary)
+                    Button("Change") {
+                        editing.wrappedValue = true
+                        DispatchQueue.main.async { focusedKey = field }
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+        } label: {
+            Text(label)
+            if let note { Text(note) }
+        }
+    }
+
     private var hasChanges: Bool {
-        draftAPIKey.trimmingCharacters(in: .whitespacesAndNewlines) != model.apiKey
+        effective(draftAPIKey, saved: model.apiKey) != model.apiKey
             || draftSpellingFixes.trimmingCharacters(in: .whitespacesAndNewlines) != model.spellingFixesText
             || draftAudioRetention != model.audioRetention
             || draftEngine != model.transcriptionEngine
-            || draftGeminiKey.trimmingCharacters(in: .whitespacesAndNewlines) != model.geminiAPIKey
+            || effective(draftGeminiKey, saved: model.geminiAPIKey) != model.geminiAPIKey
     }
 }

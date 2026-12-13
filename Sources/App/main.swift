@@ -560,7 +560,7 @@ private enum QARenderRunner {
 
         // s09 & s10: Settings in Dark (healthy — permissions section hidden!) & Light (missing Accessibility — only that row shown!)
         NSApp.activate(ignoringOtherApps: true)
-        let qaController = makeQAController()
+        let qaController = makeQAController(engine: .gemini, keysSaved: true)
 
         let allGranted = PermissionService.Snapshot(
             microphone: .authorized,
@@ -613,9 +613,9 @@ private enum QARenderRunner {
         snapView2x(renderMenuSnapshot(menu: attentionMenu), "s12_menu_attention.png")
     }
 
-    private static func makeQAController() -> SetupConfigurationController {
+    private static func makeQAController(engine: TranscriptionEngine, keysSaved: Bool) -> SetupConfigurationController {
         SetupConfigurationController(
-            loadAPIKey: { "gsk_example_placeholder_key_for_qa" },
+            loadAPIKey: { keysSaved ? "gsk_example_placeholder_key_for_qa" : nil },
             loadSelectedMicrophoneID: { "BlackHole2ch_UID" },
             loadInputDevices: {
                 [
@@ -627,21 +627,25 @@ private enum QARenderRunner {
             savePreferences: { _ in },
             loadSpellingFixes: {
                 "Celedom: Celadon, Celedon\nGroqDictate: grog dictate, grok dictate\nGroq: grog, grok"
-            }
+            },
+            loadTranscriptionEngine: { engine },
+            loadGeminiAPIKey: { keysSaved ? "AQ.example_placeholder_gemini_key_qa7f" : nil }
         )
     }
 
     /// Keeps Settings open behind every other window, without activating, so
     /// its real on-screen pixels can be captured by window id (SwiftUI's own
     /// drawing differs from an offscreen render at 1x).
-    static func holdSettingsWindow(dark: Bool, needsPermission: Bool, testing: Bool, seconds: TimeInterval) {
+    static func holdSettingsWindow(
+        dark: Bool, needsPermission: Bool, testing: Bool, engine: TranscriptionEngine, keysSaved: Bool, seconds: TimeInterval
+    ) {
         let granted = PermissionService.Snapshot(
             microphone: .authorized, accessibility: .trusted, listenEvent: .granted, postEvent: .granted
         )
         let retoggle = PermissionService.Snapshot(
             microphone: .authorized, accessibility: .trusted, listenEvent: .granted, postEvent: .denied
         )
-        let win = SetupWindow(configurationController: makeQAController(), enableLiveMicPreview: false)
+        let win = SetupWindow(configurationController: makeQAController(engine: engine, keysSaved: keysSaved), enableLiveMicPreview: false)
         win.applyQAOverrides(permissions: needsPermission ? retoggle : granted, meterLevel: testing ? 0.62 : nil)
         win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         win.level = .normal
@@ -781,6 +785,8 @@ if args.count >= 2, args[1] == "--qa-window" {
         dark: !args.contains("light"),
         needsPermission: args.contains("permission"),
         testing: args.contains("testing"),
+        engine: args.contains("groq") ? .groq : .gemini,
+        keysSaved: !args.contains("nokey"),
         seconds: 45
     )
     exit(0)

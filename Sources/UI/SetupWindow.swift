@@ -140,6 +140,9 @@ final class SetupFormModel: ObservableObject {
     @Published var spellingFixes: String
     @Published var engine: TranscriptionEngine
     @Published var geminiAPIKey: String
+    /// A saved key shows masked with Change…; a missing or changing one shows its field.
+    @Published var editingAPIKey: Bool
+    @Published var editingGeminiAPIKey: Bool
     @Published var level: Double = 0
     @Published var isTestingMic = false
     @Published var canTestMic = false
@@ -152,12 +155,25 @@ final class SetupFormModel: ObservableObject {
             + initial.microphoneOptions.compactMap { option in
                 option.id.map { Option(id: $0, title: option.title) }
             }
-        apiKey = initial.existingAPIKey
+        apiKey = ""
         microphoneID = initial.selectedMicrophoneID ?? Self.systemDefaultMicrophone
         retention = initial.audioRetention
         spellingFixes = initial.spellingFixes
         engine = initial.transcriptionEngine
-        geminiAPIKey = initial.existingGeminiAPIKey
+        geminiAPIKey = ""
+        editingAPIKey = initial.existingAPIKey.isEmpty
+        editingGeminiAPIKey = initial.existingGeminiAPIKey.isEmpty
+    }
+
+    /// The key Save would keep: what was typed, else the saved one.
+    var effectiveAPIKey: String {
+        let typed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return typed.isEmpty ? initial.existingAPIKey : typed
+    }
+
+    var effectiveGeminiAPIKey: String {
+        let typed = geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return typed.isEmpty ? initial.existingGeminiAPIKey : typed
     }
 
     var selectedMicrophoneUID: String? {
@@ -165,25 +181,25 @@ final class SetupFormModel: ObservableObject {
     }
 
     var hasChanges: Bool {
-        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = effectiveAPIKey
         if initial.existingAPIKey.isEmpty { return !key.isEmpty }
         return key != initial.existingAPIKey
             || selectedMicrophoneUID != initial.selectedMicrophoneID
             || retention != initial.audioRetention
             || engine != initial.transcriptionEngine
-            || geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines) != initial.existingGeminiAPIKey
+            || effectiveGeminiAPIKey != initial.existingGeminiAPIKey
             || spellingFixes.trimmingCharacters(in: .whitespacesAndNewlines)
                 != initial.spellingFixes.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var saveRequest: SetupSaveRequest {
         SetupSaveRequest(
-            apiKey: apiKey,
+            apiKey: effectiveAPIKey,
             selectedMicrophoneID: selectedMicrophoneUID,
             spellingFixes: spellingFixes,
             audioRetention: retention,
             transcriptionEngine: engine,
-            geminiAPIKey: geminiAPIKey
+            geminiAPIKey: effectiveGeminiAPIKey
         )
     }
 }
@@ -200,6 +216,9 @@ private struct SetupForm: View {
     let resolve: (SetupFormModel.PermissionNeed.Kind) -> Void
     let toggleMicTest: () -> Void
 
+    private enum KeyField { case groq, gemini }
+    @FocusState private var focusedKey: KeyField?
+
     private static let width: CGFloat = 440
     private static let trackWidth: CGFloat = 170
 
@@ -213,19 +232,21 @@ private struct SetupForm: View {
         VStack(spacing: 0) {
             Form {
                 Section {
-                    SecureField(text: $model.apiKey, prompt: Text(AppStrings.Setup.keyPrompt)) {
-                        Text(AppStrings.Setup.apiKeyLabel)
-                        Text(AppStrings.Setup.keyHint)
-                    }
                     Picker(AppStrings.Setup.engineLabel, selection: $model.engine) {
                         ForEach(TranscriptionEngine.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     if model.engine == .gemini {
-                        SecureField(text: $model.geminiAPIKey, prompt: Text(AppStrings.Setup.geminiKeyPrompt)) {
-                            Text(AppStrings.Setup.geminiKeyLabel)
-                            Text(AppStrings.Setup.keyHint)
-                        }
+                        keyRow(
+                            AppStrings.Setup.geminiKeyLabel, note: nil,
+                            saved: model.initial.existingGeminiAPIKey, editing: model.editingGeminiAPIKey,
+                            text: $model.geminiAPIKey, prompt: AppStrings.Setup.geminiKeyPrompt, field: .gemini
+                        ) { model.editingGeminiAPIKey = true }
                     }
+                    keyRow(
+                        AppStrings.Setup.apiKeyLabel, note: model.engine == .gemini ? AppStrings.Setup.groqFallback : nil,
+                        saved: model.initial.existingAPIKey, editing: model.editingAPIKey,
+                        text: $model.apiKey, prompt: AppStrings.Setup.keyPrompt, field: .groq
+                    ) { model.editingAPIKey = true }
                 }
 
                 Section {
@@ -318,6 +339,34 @@ private struct SetupForm: View {
         }
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A saved key as its two ends and Change…; a missing key, or one being
+    /// changed, as an empty field (left empty, the saved key stays).
+    @ViewBuilder
+    private func keyRow(
+        _ label: String, note: String?, saved: String, editing: Bool,
+        text: Binding<String>, prompt: String, field: KeyField, change: @escaping () -> Void
+    ) -> some View {
+        if editing {
+            SecureField(text: text, prompt: Text(prompt)) {
+                Text(label)
+                if let note { Text(note) }
+            }
+            .focused($focusedKey, equals: field)
+        } else {
+            LabeledContent {
+                Text(SavedKey.masked(saved))
+                    .foregroundStyle(.secondary)
+                Button(AppStrings.Setup.changeKey) {
+                    change()
+                    DispatchQueue.main.async { focusedKey = field }
+                }
+            } label: {
+                Text(label)
+                if let note { Text(note) }
+            }
+        }
     }
 }
 
