@@ -80,22 +80,25 @@ public enum SpeechCheck {
     /// seconds into the file.
     public static func windows(in file: AVAudioFile, from start: Double, to end: Double) async -> [SpeechWindow]? {
         guard let model = Silero.model,
-              let samples = Silero.samples(of: file, from: start, to: end)
+              let chunks = Silero.Chunks(of: file, from: start, to: end)
         else { return nil }
         var detector = Silero(model: model)
         var windows: [SpeechWindow] = []
         var offset = 0
-        while offset < samples.count {
-            if Task.isCancelled { return nil }
-            let chunk = samples[offset..<min(offset + Silero.chunkSize, samples.count)]
-            guard let probability = await detector.probability(of: chunk) else { return nil }
-            let windowStart = start + Double(offset) / Silero.sampleRate
-            windows.append(SpeechWindow(
-                start: windowStart,
-                end: windowStart + Double(chunk.count) / Silero.sampleRate,
-                confidence: probability
-            ))
-            offset += Silero.chunkSize
+        do {
+            while let chunk = try chunks.next() {
+                if Task.isCancelled { return nil }
+                guard let probability = await detector.probability(of: chunk[...]) else { return nil }
+                let windowStart = start + Double(offset) / Silero.sampleRate
+                windows.append(SpeechWindow(
+                    start: windowStart,
+                    end: windowStart + Double(chunk.count) / Silero.sampleRate,
+                    confidence: probability
+                ))
+                offset += chunk.count
+            }
+        } catch {
+            return nil
         }
         return windows
     }
@@ -158,21 +161,48 @@ public struct Silero {
         }
     }
 
-    public static func samples(of file: AVAudioFile, from start: Double, to end: Double) -> [Float]? {
-        let format = file.processingFormat
-        guard let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false),
-              let converter = AVAudioConverter(from: format, to: target)
-        else { return nil }
-        file.framePosition = AVAudioFramePosition(start * format.sampleRate)
-        var remaining = AVAudioFrameCount(max(0, end - start) * format.sampleRate)
-        var samples: [Float] = []
-        var readFailed = false
-        while true {
-            let capacity = AVAudioFrameCount(16_384)
-            guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return nil }
+    /// A stretch of a file as 16 kHz mono samples, one `chunkSize` at a time,
+    /// so memory stays the same however long it is (iOS ends the keyboard
+    /// extension past 77 MB on the XR).
+    final class Chunks {
+        private static let blockSize = AVAudioFrameCount(16_384)
+        private let file: AVAudioFile
+        private let converter: AVAudioConverter
+        private let target: AVAudioFormat
+        private var remaining: AVAudioFrameCount
+        private var pending: [Float] = []
+        private var ended = false
+
+        init?(of file: AVAudioFile, from start: Double, to end: Double) {
+            let format = file.processingFormat
+            guard let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Silero.sampleRate, channels: 1, interleaved: false),
+                  let converter = AVAudioConverter(from: format, to: target)
+            else { return nil }
+            self.file = file
+            self.converter = converter
+            self.target = target
+            file.framePosition = AVAudioFramePosition(start * format.sampleRate)
+            remaining = AVAudioFrameCount(max(0, end - start) * format.sampleRate)
+        }
+
+        /// The next `chunkSize` samples (fewer for the last), or nil at the end.
+        func next() throws -> [Float]? {
+            while pending.count < Silero.chunkSize, !ended { try decodeBlock() }
+            guard !pending.isEmpty else { return nil }
+            let chunk = Array(pending.prefix(Silero.chunkSize))
+            pending.removeFirst(chunk.count)
+            return chunk
+        }
+
+        private func decodeBlock() throws {
+            let format = file.processingFormat
+            guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: Self.blockSize) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            var readFailed = false
             var error: NSError?
-            let status = converter.convert(to: output, error: &error) { _, inputStatus in
-                let count = min(remaining, 16_384)
+            let status = converter.convert(to: output, error: &error) { [self] _, inputStatus in
+                let count = min(remaining, Self.blockSize)
                 guard count > 0, let input = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) else {
                     inputStatus.pointee = .endOfStream
                     return nil
@@ -192,9 +222,11 @@ public struct Silero {
                 inputStatus.pointee = .haveData
                 return input
             }
-            guard status != .error, !readFailed, let channel = output.floatChannelData else { return nil }
-            samples.append(contentsOf: UnsafeBufferPointer(start: channel[0], count: Int(output.frameLength)))
-            if status == .endOfStream || output.frameLength == 0 { return samples }
+            guard status != .error, !readFailed, let channel = output.floatChannelData else {
+                throw error ?? CocoaError(.fileReadCorruptFile)
+            }
+            pending.append(contentsOf: UnsafeBufferPointer(start: channel[0], count: Int(output.frameLength)))
+            if status == .endOfStream || output.frameLength == 0 { ended = true }
         }
     }
 
