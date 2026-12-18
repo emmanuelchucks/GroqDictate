@@ -87,6 +87,10 @@ final class KeyboardDictation: ObservableObject {
         var failure: String?
         var beganAfter: String?
         var stoppedByLeaving: Bool?
+        /// Saved while a transcription runs. Found on opening, it means iOS
+        /// ended the keyboard mid-way (as it does past its memory limit), and
+        /// trying again by itself could end it on every open.
+        var transcribing: Bool?
     }
 
     /// The phase without its words, for the log.
@@ -137,9 +141,9 @@ final class KeyboardDictation: ObservableObject {
                     dictation.phase = .ready
                     return
                 }
-                let message = dictation.restoreTakeInfo()
-                dictation.log.notice("resume left=\(dictation.stoppedByLeaving) retry=\(dictation.failureOffersRetry)")
-                guard dictation.failureOffersRetry else {
+                let (message, endedWhileTranscribing) = dictation.restoreTakeInfo()
+                dictation.log.notice("resume left=\(dictation.stoppedByLeaving) retry=\(dictation.failureOffersRetry) endedWhileTranscribing=\(endedWhileTranscribing)")
+                guard dictation.failureOffersRetry, !endedWhileTranscribing else {
                     dictation.phase = .failed(message)
                     return
                 }
@@ -171,8 +175,9 @@ final class KeyboardDictation: ObservableObject {
             phase = .ready
             step { $0.deleteTake() }
         case .transcribing:
-            // The text has nowhere to go; the take waits for Retry.
+            // The text has nowhere to go; the take is transcribed again on the next open.
             transcription?.cancel()
+            saveTakeInfo()
         default:
             break
         }
@@ -342,16 +347,17 @@ final class KeyboardDictation: ObservableObject {
     }
 
     /// `cutOffIfFound`: saved mid-take, so a take found with this info was ended by leaving.
-    private func saveTakeInfo(failure: String? = nil, cutOffIfFound: Bool = false) {
+    private func saveTakeInfo(failure: String? = nil, cutOffIfFound: Bool = false, transcribing: Bool = false) {
         let info = TakeInfo(
             readings: readings, duration: takeDuration ?? 0, offersRetry: failureOffersRetry, failure: failure,
-            beganAfter: takeBeganAfter, stoppedByLeaving: stoppedByLeaving || cutOffIfFound
+            beganAfter: takeBeganAfter, stoppedByLeaving: stoppedByLeaving || cutOffIfFound, transcribing: transcribing
         )
         try? JSONEncoder().encode(info).write(to: takeInfo, options: .atomic)
     }
 
-    /// Brings back a saved take's shape and whether Retry helps; returns what to say about it.
-    private func restoreTakeInfo() -> String {
+    /// Brings back a saved take's shape and whether Retry helps; returns what
+    /// to say about it, and whether the keyboard was ended while transcribing it.
+    private func restoreTakeInfo() -> (message: String, endedWhileTranscribing: Bool) {
         guard let data = try? Data(contentsOf: takeInfo),
               let info = try? JSONDecoder().decode(TakeInfo.self, from: data)
         else {
@@ -360,14 +366,27 @@ final class KeyboardDictation: ObservableObject {
             failureOffersRetry = true
             takeBeganAfter = nil
             stoppedByLeaving = false
-            return IOSAppStrings.Recording.notTranscribed
+            return (IOSAppStrings.Recording.notTranscribed, false)
         }
         readings = info.readings
         takeDuration = info.duration > 0 ? info.duration : Self.length(of: take)
         failureOffersRetry = info.offersRetry
         takeBeganAfter = info.beganAfter
         stoppedByLeaving = info.stoppedByLeaving ?? false
-        return info.failure ?? IOSAppStrings.Recording.notTranscribed
+        return (info.failure ?? IOSAppStrings.Recording.notTranscribed, info.transcribing ?? false)
+    }
+
+    /// The most memory this keyboard has used, as iOS counts it against the
+    /// limit it ends the keyboard at (77 MB on the XR); -1 if unreadable.
+    private static var peakFootprintMB: Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? Int(info.ledger_phys_footprint_peak / 1_048_576) : -1
     }
 
     /// The length of a take whose keyboard ended before it could note it.
@@ -408,6 +427,8 @@ final class KeyboardDictation: ObservableObject {
     /// cursor is what it was when the take began.
     private func transcribe(resumed: Bool = false) async {
         phase = .transcribing
+        saveTakeInfo(transcribing: true)
+        defer { log.notice("memory peak so far \(Self.peakFootprintMB) MB") }
         let key = apiKey
         let client = client
         let fixes = SpellingFixes(SharedKeychain.store.load(account: SharedKeychain.spellingFixesAccount) ?? "")
